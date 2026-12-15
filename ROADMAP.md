@@ -15,12 +15,12 @@ See [design record](DESIGN.md) for the intended game. This is a staged plan; the
 
 **v0.1.0 · Combat playtest:** the town gate leads to a separate Whisperwood map. Players can choose magic or twin daggers outside combat. The Guardian scales HP and stance with the group, chases recent damage leaders, swings at close range and can interrupt a chase to charge a giant slam. Mossprout, dodging, stagger, knockout recovery and rematches are playable. Contributors earn personal XP and share one drop. All eight equipment slots support removal and increasing rarity bonuses.
 
-### v0.2.0 · The Adventure Party (develop, playtest only)
+### v0.2.0 · The Adventure Party
 
 - Four-player parties in the ten-player world: click a fox or use **P** to invite, accept, decline, promote, remove or leave. Party-only chat, live teammate HP/level/location and a regional minimap with allies, NPCs, entrances and the Guardian.
-- Hold **T** nearby for 90 ticks to rescue a teammate. Restore 35% HP with 90 ticks of protection. Interrupt on movement, release or damage. Solo defeats and party wipes return to the checkpoint.
+- Hold **T** nearby for 60 ticks (2 seconds) to rescue a teammate. Restore 35% HP with 90 ticks of protection. Interrupt on movement, release or damage. Solo defeats and party wipes return to the checkpoint.
 - Keep the Guardian public. Damage dealers and successful rescuers share one loot roll and earn individual XP. Show floating damage and mark stagger's existing double damage as critical.
-- Rejoin automatically after short network drops (20-second reservation). Before promotion to `main`, playtest mixed parties and solo players on separate devices. No deployment as part of development.
+- Rejoin automatically after short network drops (20-second reservation). For the hosted playtest, verify mixed parties and solo players on separate devices.
 
 **Next proposal: v0.3.0 · Into the Wilderness** — ordinary creatures, expanded maps, gold and consumables.
 

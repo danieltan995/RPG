@@ -46,7 +46,7 @@ export const maribel = { x: -113, y: -15 };
 export const fountain = { x: 0, y: -48 };
 export const talkRange = 33;
 export const tickRate = 30;
-export const reviveTicks = 3 * tickRate;
+export const reviveTicks = 2 * tickRate;
 export const reviveRange = 40;
 export const sameParty = (a: Fighter, b: Fighter) => !!a.leader && a.leader === b.leader;
 export function canRevive(a: Fighter, b: Fighter) {
@@ -83,7 +83,7 @@ export function attackBonus(weapon: Weapon, value: number) {
 }
 export const dodgeTicks = 8;
 export const guardianAttacks = {
-  strike: { swingTicks: 12, reach: 56, radius: 26, damage: 34 },
+  strike: { swingTicks: 15, reach: 56, radius: 26, damage: 34 },
   slam: { warningTicks: 72, radius: 80, damage: 60 }
 };
 export const river = (y: number) => Math.round(234 + 11 * Math.sin(y / 46) + 4 * Math.sin(y / 17));

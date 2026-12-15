@@ -135,7 +135,7 @@ export class Encounter {
       if (!s.stance) {
         s.phase = "stagger";
         s.prey = null;
-        s.remaining = 2 * tickRate;
+        s.remaining = 3 * tickRate;
         s.targets = [];
       }
     }
@@ -274,7 +274,9 @@ export class Encounter {
       if (s.phase !== "stagger") s.stance += stance - s.maxStance;
       s.maxStance = stance;
     }
+    const wasStaggered = s.phase === "stagger";
     this.attacks(inside);
+    if (!wasStaggered && s.phase === "stagger") return true;
     if (!s.hp) {
       for (const p of bodies) {
         p.hp = p.stats.maxHP;

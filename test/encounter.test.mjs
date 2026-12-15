@@ -25,7 +25,7 @@ function strike(fight, team, target) {
   fight.tick(team);
 }
 
-test("only the first uninterrupted 90-tick rescue earns contribution, with 35% HP and 90 protected ticks", () => {
+test("only the first uninterrupted two-second rescue earns contribution, with 35% HP and 90 protected ticks", () => {
   const fight = new Encounter();
   const fallen = fox(), helper = fox("Briar", 32), second = fox("Fern", -32), solo = fox("Sky", 95);
   const team = [fallen, helper, second, solo];
@@ -42,7 +42,7 @@ test("only the first uninterrupted 90-tick rescue earns contribution, with 35% H
   assert.equal(fight.state.bolts.length, 0);
   Object.assign(fight.state, { phase: "recover", remaining: 300 });
   for (const p of [helper, second, solo]) p.reviving = { target: fallen.name, ticks: 0 };
-  run(fight, team, 89);
+  run(fight, team, 2 * tickRate - 1);
   assert.equal(solo.reviving, null);
   assert.equal(fallen.hp, 0);
   assert.equal(fight.contributors.size, 0);
@@ -76,17 +76,17 @@ test("movement, distance or final-tick damage cancels rescue; a party wipe leave
   a.leader = b.leader = a.name;
   a.hp = 1;
   strike(fight, team, a);
-  b.reviving = { target: a.name, ticks: 89 };
+  b.reviving = { target: a.name, ticks: 2 * tickRate - 1 };
   b.dx = 1;
   fight.tick(team);
   assert.equal(b.reviving, null);
   b.dx = 0;
   b.x = 41;
-  b.reviving = { target: a.name, ticks: 89 };
+  b.reviving = { target: a.name, ticks: 2 * tickRate - 1 };
   fight.tick(team);
   assert.equal(b.reviving, null);
   b.x = 30;
-  b.reviving = { target: a.name, ticks: 89 };
+  b.reviving = { target: a.name, ticks: 2 * tickRate - 1 };
   strike(fight, team, b);
   assert.equal(b.reviving, null);
   assert.equal(a.hp, 0);
@@ -134,7 +134,7 @@ test("the Guardian pursues at running speed, commits to a short swing and cools 
   assert.ok(distance(p, boss) <= guardianAttacks.strike.reach);
   assert.ok(walkable({ map: "forest", ...guardianSpawn }, boss));
   assert.ok(!walkable({ map: "forest", ...boss }, boss));
-  run(fight, [p], guardianAttacks.strike.swingTicks - 1);
+  run(fight, [p], tickRate / 2 - 1);
   assert.equal(p.hp, maxHP);
   fight.tick([p]);
   assert.equal(p.hp, 66);
@@ -232,6 +232,9 @@ test("breaking stance cancels the slam even with overlapping marks", t => {
   assert.equal(fight.state.phase, "stagger");
   assert.deepEqual(fight.state.targets, []);
   run(fight, team, guardianAttacks.slam.warningTicks - 9);
+  assert.equal(fight.state.phase, "stagger");
+  assert.deepEqual(team.map(p => p.hp), [66, 66]);
+  until(fight, team, "swing");
   assert.equal(fight.state.attack, "strike");
   assert.deepEqual(team.map(p => p.hp), [66, 66]);
 });
@@ -301,7 +304,7 @@ test("misses and cooldowns matter; both foxes break one stance and cancel the st
   assert.equal(fight.state.hp, before - 18);
   assert.equal(a.hp, maxHP);
   assert.equal(b.hp, maxHP);
-  run(fight, team, 20);
+  run(fight, team, fight.state.remaining);
   assert.equal(fight.state.stance, fight.state.maxStance);
   assert.ok(fight.state.stance > maxStance);
 });
@@ -375,7 +378,10 @@ test("the Guardian scales to ten, locks difficulty, and keeps damage when more f
   for (const p of team.slice(0, 3)) fight.cast(p, "burst", aim(p));
   until(fight, team.slice(0, 3), "stagger");
   const damage = fight.state.maxHP - fight.state.hp;
-  run(fight, team, 2 * tickRate);
+  run(fight, team, 3 * tickRate - 1);
+  assert.equal(fight.state.phase, "stagger");
+  fight.tick(team);
+  assert.notEqual(fight.state.phase, "stagger");
   assert.equal(fight.state.maxHP, 52500);
   assert.equal(fight.state.hp, 52500 - damage);
   assert.equal(fight.state.maxStance, 1600);

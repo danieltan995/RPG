@@ -39,7 +39,7 @@ This document records the direction from brainstorming sessions 1–14, **not a 
 
 ## 6. Defeat and recovery
 
-- Stay where downed while a connected party member is fighting. Hold **T** nearby for **3 seconds** to revive a teammate; movement, damage or release interrupts. Unlimited rescues, 35% HP and 3 seconds of protection. No self-revival or companion rescue. Solo defeats and party wipes return players to the checkpoint. Successful rescuers earn public encounter credit alongside damage dealers.
+- Stay where downed while a connected party member is fighting. Hold **T** nearby for **2 seconds** to revive a teammate; movement, damage or release interrupts. Unlimited rescues, 35% HP and 3 seconds of protection. No self-revival or companion rescue. Solo defeats and party wipes return players to the checkpoint. Successful rescuers earn public encounter credit alongside damage dealers.
 - Future checkpoint costs (not in v0.2.0): spent supplies stay spent, a little extra durability wear and lose **2% of XP earned within the current level**, not 2% of the whole requirement. Never lose a level, inventory, gear, gold, mastery or profession progress. At level 100 no XP loss. Increase wear only in the hardest tiers.
 - A dungeon wipe resets the boss to full health, not the dungeon; retry from outside the room. Public bosses keep fighting; run back from the shrine and rejoin immediately. Briefly retain disconnected combatants in-world with normal consequences and allow reconnection.
 

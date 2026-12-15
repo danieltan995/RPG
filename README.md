@@ -2,7 +2,7 @@
 
 Play with up to ten players in one world using [account mode](#private-account-mode-on-windows), or try the original two-fox picker with separate saves. Explore the square, chat and find Maribel's first clue. Stand next to Maribel under the gold **!** to speak to her.
 
-## The Adventure Party · v0.2.0 development
+## The Adventure Party · v0.2.0
 
 - Press **P** or click another fox (**Shift+click** in combat) to invite a player. Invitations last 30 seconds. Choose **Accept** or **Decline**. A party holds four including the leader, who can invite, promote or remove members. Anyone can leave. Leadership passes automatically; a lone remaining member goes solo.
 - The party panel shows teammates' level, location, health and connection status. The minimap shows you in white, nearby party members in cyan, downed allies in orange, NPCs in pink, entrances in gold and the Guardian in red. Teammates on the other map appear only in the panel.
@@ -15,12 +15,12 @@ Go around the fountain and follow the central road north. Walk between the marke
 
 - Ember starts with **Magic**. Aim at the moving heart and hold left click for blue, one-handed bolts. Press **Q** for a golden, two-handed stance-breaking burst.
 - Briar starts with **Twin daggers**. Step inside the dashed ring, aim at the heart and hold left click for alternating left and right stabs. **Q** starts a three-hit flurry. Stay close: each hit checks your position and original aim, and dodging cancels remaining hits.
-- Both styles have a three-second Q cooldown. Emptying the stance bar interrupts the Guardian and doubles damage for two seconds. Floating numbers show actual HP lost: white for normal hits, gold **CRIT** for stagger hits and red for damage taken. There is no extra random damage multiplier.
-- The Guardian runs as fast as a fox. It pursues whoever in the clearing dealt the most damage in the last five seconds, preferring the nearest fox on a tie. Watch the boss panel for its target. At close range it commits to a **Quick Slam** (0.4-second arm swing, 34 damage). Sidestep as the arm swings, then use the one-second cooldown to counterattack.
+- Both styles have a three-second Q cooldown. Emptying the stance bar stuns the Guardian and doubles damage for three seconds. Floating numbers show actual HP lost: white for normal hits, gold **CRIT** for stagger hits and red for damage taken. There is no extra random damage multiplier.
+- The Guardian runs as fast as a fox. It pursues whoever in the clearing dealt the most damage in the last five seconds, preferring the nearest fox on a tie. Watch the boss panel for its target. At close range it commits to a **Quick Slam** (0.5-second arm swing, 34 damage). Sidestep as the arm swings, then use the one-second cooldown to counterattack.
 - Even during a long chase it can stop to charge a **Giant Root Slam** (orange circles, 2.4 seconds, 60 damage). Charged slams never occur back-to-back. Breaking stance cancels either attack.
 - Move clear of all orange circles before the outline fills or press **Space** near impact to dodge in your movement direction (toward the cursor if standing still). You have two charges; one returns every four seconds.
 - The fight is public across all parties and solo players. At zero HP, stay down while a connected party member is still fighting or choose **Return to trail**. Solo defeats and party wipes return you to Mossprout at full HP. Walk north to rejoin. Leave through the south gap to retreat. If nobody is left standing, the unfinished fight resets.
-- **Rescue:** stand beside a downed teammate and hold **T** for three seconds. Releasing T, moving, taking damage or losing focus interrupts the rescue. A revived fox gets 35% of maximum HP (rounded up) and three seconds of protection.
+- **Rescue:** stand beside a downed teammate and hold **T** for two seconds. Releasing T, moving, taking damage or losing focus interrupts the rescue. A revived fox gets 35% of maximum HP (rounded up) and three seconds of protection.
 - Solo fights stay short at 240 HP. Groups of 2–10 face 5,250 HP per player, with 40 stance per player initially and 160 per player after the first stagger. The largest group size stays locked through knockouts and retreats until victory or reset. Damage already dealt is preserved.
 - On victory the Guardian rests for 15 seconds. Head south for safety or stay for a rematch.
 
@@ -50,7 +50,7 @@ npm start
 | WASD or arrows | Walk, including diagonally |
 | Enter | Focus chat; press again to send to the selected channel |
 | P | Open or close party management |
-| Hold T beside a downed ally | Revive in three seconds |
+| Hold T beside a downed ally | Revive in two seconds |
 | T near Maribel or Mossprout | Talk or close dialogue |
 | Left click / hold | Bolt or Slash in the clearing |
 | Q / Space | Burst or Flurry / dodge |
