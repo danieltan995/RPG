@@ -1,7 +1,7 @@
 import {
   attackBonus, canRevive, checkpoint, clearing, distance, dodgeTicks, guardianAttacks, guardianBody,
   guardianCore, guardianHP, guardianSpawn, inClearing, maxHP, maxStance, meleeRange,
-  reviveTicks, sameParty, starterCloak, starterWeapon, step, tickRate, walkSpeed, weapons,
+  reviveTicks, safeLane, sameParty, shockwave, starterCloak, starterWeapon, step, tickRate, walkSpeed, waveRadius, weapons,
   type Actor, type Cloak, type Damage, type Hero, type Point, type Weapon
 } from "./world.ts";
 
@@ -20,11 +20,12 @@ export type Fighter = Actor & {
 type Attack = Point & { dx: number; dy: number; strong: boolean; owner: Hero; damage: number; stance: number };
 type Bolt = Attack & { life: number };
 type Slash = Attack & { age: number; hand?: -1 | 1 };
-const groupHP = 5250;
+const groupHP = 3600;
 const groupStance = 160;
 const impactTicks = 6;
 export type EncounterState = {
-  phase: "idle" | "chase" | "swing" | "warning" | "impact" | "recover" | "stagger" | "rest";
+  phase: "idle" | "chase" | "swing" | "warning" | "impact" | "recover" | "stagger" | "rest" | "windup" | "wave";
+  rage: boolean; combo: 0 | 1 | 2; vulnerability: number;
   guardian: Point; prey: Hero | null; groupSize: number;
   attack: keyof typeof guardianAttacks;
   remaining: number; hp: number; maxHP: number; stance: number; maxStance: number;
@@ -44,7 +45,7 @@ export function respawn(p: Fighter) {
 
 function fresh(): EncounterState {
   return { phase: "idle", attack: "strike", remaining: 0, hp: guardianHP, maxHP: guardianHP,
-    guardian: { ...guardianSpawn }, prey: null, groupSize: 1,
+    guardian: { ...guardianSpawn }, prey: null, groupSize: 1, rage: false, combo: 0, vulnerability: 0,
     stance: maxStance, maxStance, targets: [], bolts: [], slashes: [], hit: 0 };
 }
 
@@ -74,12 +75,17 @@ export class Encounter {
   state = fresh();
   readonly hits: Damage[] = [];
   readonly contributors = new Set<Hero>();
+  private waveHits = new Set<Hero>();
+  private waveNext = false;
   private clock = 0;
   private recent: { owner: Hero; damage: number; expires: number }[] = [];
 
   private reset() {
     this.state = fresh();
+    this.clock = 0;
     this.contributors.clear();
+    this.waveHits.clear();
+    this.waveNext = false;
     this.recent = [];
   }
 
@@ -118,13 +124,16 @@ export class Encounter {
     const s = this.state;
     s.hit = 5;
     this.contributors.add(attack.owner);
-    const damage = attack.damage * (s.phase === "stagger" ? 2 : 1);
+    const damage = Math.round(attack.damage * (1 + s.vulnerability / 100)) * (s.phase === "stagger" ? 2 : 1);
     this.hits.push({ ...guardianCore(s.guardian), source: attack.owner, amount: Math.min(s.hp, damage),
       critical: s.phase === "stagger", incoming: false });
     this.recent.push({ owner: attack.owner, damage, expires: this.clock + 5 * tickRate });
     s.hp = Math.max(0, s.hp - damage);
     if (!s.hp) {
       s.phase = "rest";
+      s.rage = false;
+      s.vulnerability = 0;
+      s.combo = 0;
       s.prey = null;
       s.remaining = 15 * tickRate;
       s.targets = [];
@@ -134,6 +143,7 @@ export class Encounter {
       s.stance = Math.max(0, s.stance - attack.stance);
       if (!s.stance) {
         s.phase = "stagger";
+        s.combo = 0;
         s.prey = null;
         s.remaining = 3 * tickRate;
         s.targets = [];
@@ -175,6 +185,41 @@ export class Encounter {
     s.slashes = s.slashes.filter(slash => slash.age < 5);
   }
 
+  private swing(target: Fighter, combo: EncounterState["combo"]) {
+    const s = this.state;
+    s.attack = "strike";
+    s.phase = "swing";
+    s.combo = combo;
+    this.waveNext = s.rage;
+    s.prey = target.name;
+    s.remaining = guardianAttacks.strike.swingTicks;
+    s.targets = [{ x: target.x, y: target.y }];
+  }
+
+  private windup() {
+    const s = this.state;
+    this.waveNext = false;
+    s.phase = "windup";
+    s.remaining = shockwave.warningTicks;
+    s.combo = 0;
+    s.targets = [];
+    s.prey = null;
+    this.waveHits.clear();
+  }
+
+  private hurt(p: Fighter, damage: number) {
+    if (p.dodge || p.protection) return;
+    this.hits.push({ x: p.x, y: p.y - 20, amount: Math.min(p.hp, damage),
+      source: p.name, incoming: true, critical: false });
+    p.hp = Math.max(0, p.hp - damage);
+    p.reviving = null;
+    p.hurt = p.hp ? 12 : 0;
+    if (!p.hp) {
+      p.dx = p.dy = 0;
+      p.casting = null;
+    }
+  }
+
   private chase(inside: Fighter[], bodies: Fighter[]) {
     const s = this.state, boss = s.guardian;
     const damage = new Map<Hero, number>();
@@ -186,10 +231,7 @@ export class Encounter {
     });
     s.prey = target.name;
     if (distance(target, boss) <= guardianAttacks.strike.reach) {
-      s.attack = "strike";
-      s.phase = "swing";
-      s.remaining = guardianAttacks.strike.swingTicks;
-      s.targets = [{ x: target.x, y: target.y }];
+      this.swing(target, s.rage ? 1 : 0);
       return;
     }
 
@@ -243,8 +285,6 @@ export class Encounter {
   }
 
   private simulate(players: Fighter[]) {
-    this.clock++;
-    while (this.recent.length && this.recent[0]!.expires <= this.clock) this.recent.shift();
     let changed = false;
     const s = this.state;
     for (const p of players) if (advance(p, s.guardian)) changed = true;
@@ -264,18 +304,34 @@ export class Encounter {
       this.reset();
       return true;
     }
+    this.clock++;
+    while (this.recent.length && this.recent[0]!.expires <= this.clock) this.recent.shift();
     // Keep damage dealt and the largest group size through knockouts and re-entry.
     if (inside.length > s.groupSize) {
       const hardened = s.groupSize > 1 && s.maxStance === groupStance * s.groupSize;
       s.groupSize = inside.length;
-      s.hp += groupHP * s.groupSize - s.maxHP;
-      s.maxHP = groupHP * s.groupSize;
+      const total = groupHP * s.groupSize;
+      // Late arrivals must not push the Guardian back above its Rage threshold.
+      s.hp = s.rage ? Math.floor(s.hp * total / s.maxHP) : s.hp + total - s.maxHP;
+      s.maxHP = total;
       const stance = s.groupSize * (hardened ? groupStance : maxStance / 2);
       if (s.phase !== "stagger") s.stance += stance - s.maxStance;
       s.maxStance = stance;
     }
+    // In longer group fights, Rage gradually exposes the core without granting free damage.
+    if (s.rage && s.groupSize > 1 && this.clock > 60 * tickRate) {
+      s.vulnerability = Math.min(100, 10 * Math.floor((this.clock - 60 * tickRate) / (4 * tickRate)));
+    }
     const wasStaggered = s.phase === "stagger";
     this.attacks(inside);
+    if (s.hp && !s.rage && s.hp <= s.maxHP * .4) {
+      s.rage = true;
+      this.waveNext = true;
+      if (s.phase !== "stagger") {
+        this.windup();
+        return true;
+      }
+    }
     if (!wasStaggered && s.phase === "stagger") return true;
     if (!s.hp) {
       for (const p of bodies) {
@@ -285,30 +341,47 @@ export class Encounter {
       }
       return true;
     }
+    if (s.phase === "wave") {
+      const radius = waveRadius(--s.remaining);
+      for (const p of inside) {
+        if (this.waveHits.has(p.name) || Math.abs(distance(p, s.guardian) - radius) > shockwave.halfWidth) continue;
+        this.waveHits.add(p.name);
+        if (!safeLane(s.guardian, p)) this.hurt(p, shockwave.damage);
+      }
+      if (!inside.some(p => p.hp)) this.reset();
+      else if (!s.remaining) {
+        s.phase = "recover";
+        s.remaining = tickRate;
+      }
+      return true;
+    }
     if (s.remaining && --s.remaining > 0) {
       if (s.phase === "chase") this.chase(inside, bodies);
       return true;
     }
-    if (s.phase === "warning" || s.phase === "swing") {
+    if (s.phase === "windup") {
+      s.phase = "wave";
+      s.remaining = shockwave.travelTicks;
+    } else if (s.phase === "warning" || s.phase === "swing") {
       const attack = guardianAttacks[s.attack];
       s.phase = "impact";
-      s.prey = null;
+      if (s.combo !== 1) s.prey = null;
       s.remaining = impactTicks;
       for (const p of inside) {
         // A pair of overlapping telegraphs still resolves as one attack.
-        if (p.dodge || p.protection || !s.targets.some(t => distance(t, p) <= attack.radius)) continue;
-        this.hits.push({ x: p.x, y: p.y - 20, amount: Math.min(p.hp, attack.damage),
-          source: p.name, incoming: true, critical: false });
-        p.hp = Math.max(0, p.hp - attack.damage);
-        p.reviving = null;
-        p.hurt = p.hp ? 12 : 0;
-        if (!p.hp) {
-          p.dx = p.dy = 0;
-          p.casting = null;
-        }
+        if (s.targets.some(t => distance(t, p) <= attack.radius)) this.hurt(p, attack.damage);
       }
       if (!inside.some(p => p.hp)) this.reset();
     } else if (s.phase === "impact") {
+      if (s.combo === 1) {
+        const nearby = inside.filter(p => distance(p, s.guardian) <= meleeRange);
+        const target = nearby.find(p => p.name === s.prey) ?? nearby[0];
+        if (target) {
+          this.swing(target, 2);
+          return true;
+        }
+      }
+      s.prey = null;
       s.phase = "recover";
       s.remaining = tickRate - impactTicks;
       s.targets = [];
@@ -318,7 +391,9 @@ export class Encounter {
         if (s.groupSize > 1) s.maxStance = groupStance * s.groupSize;
         s.stance = s.maxStance;
       }
-      if (s.phase !== "idle" && s.attack === "strike" && Math.random() < .45) {
+      if (s.rage && (s.phase === "chase" || this.waveNext)) {
+        this.windup();
+      } else if (!s.rage && s.phase !== "idle" && s.attack === "strike" && Math.random() < .45) {
         s.attack = "slam";
         s.phase = "warning";
         s.prey = null;

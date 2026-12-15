@@ -164,8 +164,10 @@ function showEncounter(me: Fighter) {
   }
   health.textContent = `HP ${me.hp}/${me.stats.maxHP}`;
   const size = encounter.groupSize;
-  bossName.textContent = size > 1 ? `Forest Guardian · ${size === 2 ? "Duo" : `${size} players`}` : "Forest Guardian";
-  meter("life", "HP", encounter.hp, encounter.maxHP);
+  const group = size > 1 ? ` · ${size === 2 ? "Duo" : `${size} players`}` : "";
+  bossName.textContent = `Forest Guardian${encounter.rage ? " · RAGE" : ""}${group}`;
+  boss.classList.toggle("rage", encounter.rage);
+  meter("life", encounter.vulnerability ? `+${encounter.vulnerability}% DMG · HP` : "HP", encounter.hp, encounter.maxHP);
   meter("stance", "Stance", encounter.stance, encounter.maxStance);
   const seconds = (ticks: number) => `${Math.ceil(ticks / tickRate)}s`;
   const kit = weapons[me.weapon];
@@ -176,9 +178,11 @@ function showEncounter(me: Fighter) {
   const status = {
     idle: "Awakening…",
     chase: encounter.prey === self ? "Chasing you!" : `Chasing ${encounter.prey}`,
-    swing: "Quick slam · Sidestep!",
+    swing: encounter.combo ? `Double slam ${encounter.combo}/2 · Sidestep!` : "Quick slam · Sidestep!",
+    windup: `Shockwave · ${seconds(encounter.remaining)} · Find a green lane!`,
+    wave: "Shockwave · Stay in green or dodge!",
     warning: `Giant root slam · ${seconds(encounter.remaining)} · Move or stagger!`,
-    impact: slam ? "Giant root slam!" : "Quick slam!",
+    impact: encounter.combo === 1 ? "Move again!" : encounter.combo ? "Double slam!" : slam ? "Giant root slam!" : "Quick slam!",
     recover: hint, stagger: outOfReach ? hint : "Staggered · Double damage!",
     rest: `Victory! Wakes in ${seconds(encounter.remaining)}`
   };

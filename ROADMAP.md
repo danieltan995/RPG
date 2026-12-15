@@ -22,6 +22,11 @@ See [design record](DESIGN.md) for the intended game. This is a staged plan; the
 - Keep the Guardian public. Damage dealers and successful rescuers share one loot roll and earn individual XP. Show floating damage and mark stagger's existing double damage as critical.
 - Rejoin automatically after short network drops (20-second reservation). For the hosted playtest, verify mixed parties and solo players on separate devices.
 
+### Guardian balance playtest (develop)
+
+- Target 75–100 seconds for active mixed groups of 2–10. Keep solo HP at 240, reduce multiplayer HP to 3,600 per player and expose the core progressively during prolonged group Rage fights.
+- At 40% HP, replace Quick Slam and Giant Root Slam with Double Slam and an expanding shockwave. Show the new phase, each swing's target, safe lanes and the damage bonus. Preserve stance interrupts, revives and public rewards.
+
 **Next proposal: v0.3.0 · Into the Wilderness** — ordinary creatures, expanded maps, gold and consumables.
 
 ### Every new weapon: animation checklist

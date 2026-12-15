@@ -126,6 +126,8 @@ svg, #chat b { color: var(--gold); }
 #health { margin-top: 3px; font-weight: bold; color: #ffbdae; }
 #boss { width: min(330px, 45vw); padding: 6px 16px; pointer-events: none; }
 #boss strong { font-size: 17px; }
+#boss.rage { background: linear-gradient(#632f2c, #351c24); border-color: #ff754e; }
+#boss.rage strong { color: #ffd08b; }
 .bar { position: relative; background: #132121; height: 15px; margin: 3px 0; border-radius: 4px; overflow: hidden; }
 .bar span { display: block; height: 100%; transition: width .1s; }
 #life { background: #c84241; }

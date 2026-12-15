@@ -86,6 +86,14 @@ export const guardianAttacks = {
   strike: { swingTicks: 15, reach: 56, radius: 26, damage: 34 },
   slam: { warningTicks: 72, radius: 80, damage: 60 }
 };
+export const shockwave = {
+  warningTicks: 42, travelTicks: 60, speed: 6, halfWidth: 7, safeAngle: Math.PI / 9, damage: 40
+};
+export const waveRadius = (remaining: number) => (shockwave.travelTicks - remaining) * shockwave.speed;
+export function safeLane(center: Point, p: Point) {
+  const x = Math.abs(p.x - center.x), y = Math.abs(p.y - center.y);
+  return Math.min(x, y) <= Math.max(x, y) * Math.tan(shockwave.safeAngle);
+}
 export const river = (y: number) => Math.round(234 + 11 * Math.sin(y / 46) + 4 * Math.sin(y / 17));
 export const bridgeY = 12;
 

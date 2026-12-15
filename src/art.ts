@@ -1,4 +1,4 @@
-import { bridgeY, clearing, cloaks, gates, guardianCore, guardianAttacks, meleeRange, mossprout, props, river, type Cloak, type Point, type Prop, type Region, type Weapon } from "./world.ts";
+import { bridgeY, clearing, cloaks, gates, guardianCore, guardianAttacks, meleeRange, mossprout, props, river, shockwave, waveRadius, type Cloak, type Point, type Prop, type Region, type Weapon } from "./world.ts";
 import type { EncounterState, Fighter } from "./encounter.ts";
 import type { Item, Profile } from "./rewards.ts";
 
@@ -486,11 +486,11 @@ function golem(s: EncounterState, time: number, obscuring: boolean) {
   pen.save();
   pen.translate(80, 112);
   const resting = s.phase === "idle" || s.phase === "rest" || s.phase === "stagger";
-  const charging = s.phase === "warning";
+  const charging = s.phase === "warning" || s.phase === "windup";
   const swing = s.attack === "strike" ? s.targets[0] : undefined;
   const stride = s.phase === "chase" ? Math.sin(time / 70) : 0;
-  const glow = charging ? "#ff6231" : swing ? "#ffb231" : s.phase === "stagger" ? "#ffe87b" : "#78ffe2";
-  const stone = s.hit ? "#ffe7c0" : "#678687";
+  const glow = s.phase === "stagger" ? "#ffe87b" : s.rage ? "#ff382e" : charging ? "#ff6231" : swing ? "#ffb231" : "#78ffe2";
+  const stone = s.hit ? "#ffe7c0" : s.rage ? "#b04e43" : "#678687";
   oval(0, 0, 42, 9, "#17383f66");
   for (const side of [-1, 1]) {
     const lift = Math.max(0, side * stride * 7);
@@ -514,8 +514,10 @@ function golem(s: EncounterState, time: number, obscuring: boolean) {
     oval(37, -71, 5, 3, "#89b637");
     let fistX = 36, fistY = -17;
     if (charging) {
-      const progress = 1 - s.remaining / guardianAttacks.slam.warningTicks;
+      const progress = 1 - s.remaining / (s.phase === "windup" ? shockwave.warningTicks : guardianAttacks.slam.warningTicks);
       pen.translate(9, -Math.round(progress * 42));
+    } else if (s.phase === "wave") {
+      fistY = -3;
     } else if (swing && side === (swing.x < guardian.x ? -1 : 1)) {
       const t = s.phase === "impact" ? 1 : 1 - s.remaining / guardianAttacks.strike.swingTicks;
       fistX += (Math.abs(swing.x - guardian.x) - 36) * t;
@@ -547,8 +549,8 @@ function golem(s: EncounterState, time: number, obscuring: boolean) {
   rect(-16, -58, 32, 10, "#183839");
   for (const d of [-1, 1]) rect(d * 9 - 4, -55, 8, resting ? 1 : 5, glow);
   oval(0, -65, 23, 8, "#33804a");
-  oval(-5, -68, 16, 7, "#88ba38");
-  oval(12, -66, 11, 5, "#b3d548");
+  oval(-5, -68, 16, 7, s.rage ? "#f45526" : "#88ba38");
+  oval(12, -66, 11, 5, s.rage ? "#ffac39" : "#b3d548");
   flower(8, -71, "#fff2bc");
   flower(-8, -74, "#ff9992");
   pen.restore();
@@ -560,6 +562,47 @@ function golem(s: EncounterState, time: number, obscuring: boolean) {
   pen.restore();
 }
 
+function drawWave(ctx: CanvasRenderingContext2D, s: EncounterState) {
+  const { x, y } = s.guardian;
+  const { safeAngle, halfWidth } = shockwave;
+  const radius = s.phase === "wave" ? waveRadius(s.remaining) : 0;
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(-clearing.width, clearing.north, 2 * clearing.width, clearing.entrance - clearing.north);
+  ctx.clip();
+  ctx.translate(x, y);
+  for (let i = 0; i < 4; i++) {
+    ctx.rotate(Math.PI / 2);
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.arc(0, 0, waveRadius(0), -safeAngle, safeAngle);
+    ctx.closePath();
+    ctx.fillStyle = "#39ef9366";
+    ctx.fill();
+    ctx.strokeStyle = "#aaffce";
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    const end = Math.PI / 2 - safeAngle;
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.arc(0, 0, waveRadius(0), safeAngle, end);
+    ctx.arc(0, 0, radius, end, safeAngle, true);
+    ctx.fillStyle = "#ed382f50";
+    ctx.fill();
+    if (radius) {
+      ctx.beginPath();
+      ctx.arc(0, 0, radius, safeAngle, end);
+      ctx.lineWidth = halfWidth * 2;
+      ctx.strokeStyle = "#ff4921";
+      ctx.stroke();
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = "#fff59c";
+      ctx.stroke();
+    }
+  }
+  ctx.restore();
+}
+
 export function creatures(ctx: CanvasRenderingContext2D, s: EncounterState, time: number, melee: boolean, obscuring: boolean) {
   pen = ctx;
   for (let i = 1; i <= 52; i++) {
@@ -569,6 +612,7 @@ export function creatures(ctx: CanvasRenderingContext2D, s: EncounterState, time
   const impact = s.phase === "impact";
   const { guardian } = s;
   const { radius, warningTicks } = guardianAttacks.slam;
+  if (s.phase === "windup" || s.phase === "wave") drawWave(ctx, s);
   if (melee) {
     ctx.save();
     ctx.setLineDash([4, 4]);
@@ -581,6 +625,17 @@ export function creatures(ctx: CanvasRenderingContext2D, s: EncounterState, time
   }
   for (const t of s.targets) {
     if (s.attack === "strike") {
+      if (s.combo && !impact) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(t.x, t.y, guardianAttacks.strike.radius, 0, Math.PI * 2);
+        ctx.fillStyle = "#ff342a66";
+        ctx.fill();
+        ctx.strokeStyle = "#ffdf94";
+        ctx.lineWidth = 2;
+        ctx.stroke();
+        ctx.restore();
+      }
       if (impact) {
         const r = guardianAttacks.strike.radius;
         oval(t.x, t.y, r, 8, "#ffd7829c");

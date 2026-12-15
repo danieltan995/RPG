@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { Encounter, fighter } from "../dist/encounter.js";
 import { newProfile, reward } from "../dist/rewards.js";
 import { checkpoint, distance, guardianAttacks, guardianCore, guardianHP, guardianSpawn,
-  maxHP, maxStance, tickRate, walkable, walkSpeed, weapons } from "../dist/world.js";
+  maxHP, maxStance, safeLane, tickRate, walkable, walkSpeed, waveRadius, weapons } from "../dist/world.js";
 
 function fox(name = "Ember", x = 0, y = -360) {
   return fighter({ name, x, y, map: "forest", dx: 0, dy: 0 });
@@ -330,16 +330,102 @@ test("duo scaling keeps damage, applies once per attempt and resets with an empt
   assert.equal(fight.state.hp, guardianHP);
 });
 
-test("a mage and a dagger user can win in 2-3 minutes while evading both attacks", t => {
+test("Rage begins at 40%, respects a stance break and stays active when more players join", () => {
+  const fight = new Encounter(), p = fox("Briar", 0, -370);
+  fight.state.hp = guardianHP * .4 + 5;
+  fight.tick([p]);
+  assert.equal(fight.state.rage, false);
+  fight.state.stance = 3;
+  fight.cast(p, "bolt", aim(p));
+  fight.tick([p]);
+  assert.equal(fight.state.hp, 96);
+  assert.equal(fight.state.rage, true);
+  assert.equal(fight.state.phase, "stagger");
+  const team = [p, fox()];
+  run(fight, team, 3 * tickRate);
+  assert.equal(fight.state.hp, fight.state.maxHP * .4);
+  assert.equal(fight.state.phase, "windup");
+  assert.equal(fight.state.targets.length, 0);
+  until(fight, team, "wave");
+  fight.tick([]);
+  assert.equal(fight.state.rage, false);
+  assert.equal(fight.state.phase, "idle");
+});
+
+test("shockwave reaches near and far players once, sparing green lanes, dodges and protected allies", () => {
+  const fight = new Encounter();
+  const lane = fox("Lane", 0, -350), near = fox("Near", 40, -378), far = fox("Far", 120, -320);
+  const dodge = fox("Dodge", -40, -378), shield = fox("Shield", -80, -338);
+  const team = [lane, near, far, dodge, shield];
+  fight.tick(team);
+  fight.state.hp = fight.state.maxHP * .4;
+  until(fight, team, "wave");
+  assert.equal(team.every(p => p.hp === maxHP), true);
+  shield.protection = 30;
+  run(fight, team, 6);
+  fight.cast(dodge, "dodge", { x: 1, y: -1 });
+  run(fight, team, 5);
+  assert.equal(near.hp, 60);
+  assert.equal(far.hp, maxHP);
+  until(fight, team, "recover");
+  assert.deepEqual(team.map(p => p.hp), [100, 60, 60, 100, 100]);
+});
+
+test("Rage double slam locks a fresh mark for each swing, then charges another wave", () => {
+  const fight = new Encounter(), p = fox("Ember", 0, -378);
+  fight.state.hp = 96;
+  until(fight, [p], "swing");
+  assert.equal(fight.state.combo, 1);
+  p.dx = 1;
+  until(fight, [p], "impact");
+  p.dx = 0;
+  assert.equal(p.hp, maxHP);
+  until(fight, [p], "swing");
+  assert.equal(fight.state.combo, 2);
+  assert.equal(fight.state.targets[0].x, p.x);
+  until(fight, [p], "impact");
+  assert.equal(p.hp, 66);
+  until(fight, [p], "windup");
+  assert.equal(fight.state.combo, 0);
+});
+
+test("only active fight time counts for group Rage vulnerability and a fresh battle starts without it", () => {
+  const fight = new Encounter(), team = [fox("Briar"), fox()];
+  run(fight, [], 110 * tickRate);
+  fight.tick(team);
+  fight.state.hp = fight.state.maxHP * .4;
+  fight.tick(team);
+  assert.equal(fight.state.vulnerability, 0);
+  Object.assign(fight.state, { phase: "recover", remaining: 120 * tickRate });
+  run(fight, team, 64 * tickRate - 3);
+  assert.equal(fight.state.vulnerability, 0);
+  fight.tick(team);
+  assert.equal(fight.state.vulnerability, 10);
+  run(fight, team, 45 * tickRate);
+  assert.equal(fight.state.vulnerability, 100);
+  fight.cast(team[0], "bolt", aim(team[0]));
+  fight.tick(team);
+  assert.equal(fight.hits[0].amount, 10);
+  fight.tick([]);
+  assert.equal(fight.state.vulnerability, 0);
+});
+
+test("mixed groups of 2-10 active players can defeat both phases in 75-100 seconds", t => {
   let roll = 0;
+  const results = [];
   t.mock.method(Math, "random", () => roll++ % 2 ? .8 : .2);
-  for (const { delay, burst, missEvery } of [
+  for (let size = 2; size <= 10; size++) for (const { delay, burst, missEvery } of [
     { delay: 0, burst: 90, missEvery: 0 },
     { delay: 2, burst: 105, missEvery: 10 }
   ]) {
-    const fight = new Encounter(), team = [fox("Ember", -30, -374), fox("Briar", 30, -374)];
-    let ticks = 0, impacts = 0;
-    while (ticks < 180 * tickRate && fight.state.phase !== "rest") {
+    const fight = new Encounter();
+    const team = Array.from({ length: size }, (_, i) => {
+      const p = fox(`Scout ${i}`, i % 2 ? 30 : -30, -374);
+      if (i % 2) p.weapon = "daggers";
+      return p;
+    });
+    let ticks = 0, impacts = 0, waves = 0, doubles = 0;
+    while (ticks < 100 * tickRate && fight.state.phase !== "rest") {
       const { phase, targets, guardian, remaining } = fight.state;
       for (const p of team) {
         const direction = p.x > guardian.x ? -1 : 1;
@@ -348,6 +434,9 @@ test("a mage and a dagger user can win in 2-3 minutes while evading both attacks
           if (distance(targets[0], p) < 29) p.dx = targets[0].x > guardian.x ? -1 : 1;
         } else if (phase === "warning") {
           if (remaining === 3) fight.cast(p, "dodge", { x: direction, y: 0 });
+        } else if (phase === "wave" && !safeLane(guardian, p)) {
+          const gap = distance(p, guardian) - waveRadius(remaining);
+          if (gap > 0 && gap < 22) fight.cast(p, "dodge", { x: direction, y: 0 });
         } else if (Math.abs(p.x - guardian.x) > 34) {
           p.dx = direction;
         }
@@ -360,20 +449,27 @@ test("a mage and a dagger user can win in 2-3 minutes while evading both attacks
       }
       fight.tick(team);
       if (phase === "swing" && fight.state.phase === "impact") impacts++;
+      if (phase === "windup" && fight.state.phase === "wave") waves++;
+      if (phase === "impact" && fight.state.combo === 2 && fight.state.phase === "swing") doubles++;
       ticks++;
     }
     assert.equal(fight.state.phase, "rest");
-    assert.ok(ticks >= 120 * tickRate, `won too soon at ${ticks / tickRate}s`);
+    results.push({ size, delay, seconds: ticks / tickRate, waves, doubles });
     assert.ok(impacts > 0, "continuous casts must not prevent every strike");
-    assert.equal(fight.contributors.size, 2);
+    assert.equal(fight.contributors.size, size);
   }
+  for (const { size, delay, seconds, waves, doubles } of results) {
+    t.diagnostic(`${size} players, delay ${delay}: ${seconds.toFixed(1)}s, ${waves} waves, ${doubles} doubles`);
+  }
+  assert.ok(results.every(r => r.seconds >= 75 && r.seconds <= 100));
+  assert.ok(results.every(r => r.waves > 0 && r.doubles > 0));
 });
 
 test("the Guardian scales to ten, locks difficulty, and keeps damage when more foxes arrive", () => {
   const fight = new Encounter();
   const team = Array.from({ length: 10 }, (_, i) => fox(`Scout ${i}`, i * 4 - 20));
   fight.tick(team.slice(0, 3));
-  assert.equal(fight.state.maxHP, 15750);
+  assert.equal(fight.state.maxHP, 10800);
   assert.equal(fight.state.stance, 120);
   for (const p of team.slice(0, 3)) fight.cast(p, "burst", aim(p));
   until(fight, team.slice(0, 3), "stagger");
@@ -382,8 +478,8 @@ test("the Guardian scales to ten, locks difficulty, and keeps damage when more f
   assert.equal(fight.state.phase, "stagger");
   fight.tick(team);
   assert.notEqual(fight.state.phase, "stagger");
-  assert.equal(fight.state.maxHP, 52500);
-  assert.equal(fight.state.hp, 52500 - damage);
+  assert.equal(fight.state.maxHP, 36000);
+  assert.equal(fight.state.hp, 36000 - damage);
   assert.equal(fight.state.maxStance, 1600);
   fight.tick(team.slice(0, 2));
   assert.equal(fight.state.groupSize, 10);
