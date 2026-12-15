@@ -132,6 +132,141 @@ function act(socket, message) {
   return reply;
 }
 
+function request(socket, message, match) {
+  const reply = waitFor(socket, match);
+  socket.send(JSON.stringify(message));
+  return reply;
+}
+
+test("independent four-seat parties enforce leadership, invitation consent and private chat", { timeout: 25000 }, async t => {
+  const dir = mkdtempSync(join(tmpdir(), "evervale-"));
+  const town = startTown(0, dir, "accounts");
+  t.after(() => { town.stop(); rmSync(dir, { recursive: true }); });
+  await once(town.server, "listening");
+  const names = ["Oak", "Pine", "Ash", "Ivy", "Moss", "Elm"];
+  const sockets = await Promise.all(names.map(async username => {
+    const socket = connect(town);
+    await waitFor(socket, p => p.type === "account");
+    await request(socket, { type: "register", username, password: "abc45", cloak: "Gold", weapon: "magic" },
+      p => p.type === "welcome");
+    return socket;
+  }));
+  const action = (index, action, other, reply = "party") => request(sockets[index],
+    { type: "party", action, target: names[other] }, p => p.type === reply);
+  const joinParty = async (leader, member) => {
+    const invited = waitFor(sockets[member], p => p.invitation === names[leader]);
+    await action(leader, "invite", member);
+    await invited;
+    await action(member, "accept", leader);
+  };
+  assert.match((await action(1, "accept", 0, "error")).text, /invitation/);
+  await action(0, "invite", 1);
+  await action(1, "decline", 0);
+  for (const member of [1, 2, 3]) await joinParty(0, member);
+  assert.match((await action(0, "invite", 4, "error")).text, /full/);
+  assert.match((await action(1, "remove", 2, "error")).text, /leader/);
+  const privateChat = { type: "chat", channel: "party", text: "Just us" };
+  assert.match((await request(sockets[4], privateChat, p => p.type === "error")).text, /Join/);
+  await joinParty(4, 5);
+  const next = sockets.map(s => waitFor(s, p => p.type === "chat"));
+  sockets[1].send(JSON.stringify(privateChat));
+  sockets[1].send(JSON.stringify({ type: "chat", text: "All" }));
+  const chats = await Promise.all(next);
+  assert.deepEqual(chats.map(p => p.text), ["Just us", "Just us", "Just us", "Just us", "All", "All"]);
+  assert.equal(chats[0].channel, "party");
+  const changed = waitFor(sockets[0], p => p.players?.filter(a => a.leader === "Pine").length === 4);
+  await action(0, "promote", 1);
+  await changed;
+  await action(1, "remove", 2);
+  const departed = waitFor(sockets[3], p => p.players?.some(a => a.name === "Pine" && !a.leader));
+  await action(1, "leave");
+  const { players } = await departed;
+  const leader = name => players.find(p => p.name === name).leader;
+  assert.equal(leader("Oak"), leader("Ivy"));
+  assert.ok(["Oak", "Ivy"].includes(leader("Oak")));
+  assert.equal(leader("Ash"), null);
+  assert.equal(leader("Elm"), "Moss");
+});
+
+test("temporary disconnect preserves a party seat and position; expiry and normal close free it", { timeout: 8000 }, async t => {
+  const dir = mkdtempSync(join(tmpdir(), "evervale-"));
+  const town = startTown(0, dir);
+  t.after(() => { town.stop(); rmSync(dir, { recursive: true }); });
+  await once(town.server, "listening");
+  async function lobby() {
+    const socket = connect(town);
+    await waitFor(socket, p => p.type === "roster");
+    return socket;
+  }
+  const a = await lobby();
+  const joinFox = { type: "join", name: "Ember", reconnect: true };
+  const { resume } = await request(a, joinFox, p => p.type === "welcome");
+  const b = await lobby();
+  await request(b, { type: "join", name: "Briar" }, p => p.type === "welcome");
+  await request(a, { type: "party", action: "invite", target: "Briar" }, p => p.type === "party");
+  await request(b, { type: "party", action: "accept", target: "Ember" }, p => p.type === "party");
+  await request(a, { type: "move", dx: 1, dy: 0 }, p => p.players?.[0].x > 5);
+  const offline = () => waitFor(b, p => p.players?.some(f => f.disconnected));
+  const lost = offline();
+  a.terminate();
+  const held = (await lost).players[0];
+  assert.equal(held.dx, 0);
+  const restored = await lobby();
+  assert.match((await act(restored, joinFox)).text, /in use/);
+  const state = waitFor(restored, p => p.type === "state");
+  const welcome = await act(restored, { type: "resume", resume });
+  assert.equal(welcome.name, "Ember");
+  assert.notEqual(welcome.resume, resume);
+  const me = (await state).players.find(p => p.name === "Ember");
+  assert.equal(me.x, held.x);
+  assert.equal(me.leader, "Ember");
+  assert.equal(me.disconnected, false);
+  const secondLoss = offline();
+  restored.terminate();
+  await secondLoss;
+  const free = waitFor(b, p => p.players?.length === 1 && !p.players[0].leader);
+  const later = Date.now() + 21000;
+  t.mock.method(Date, "now", () => later);
+  await free;
+  const fresh = await lobby();
+  assert.match((await act(fresh, { type: "resume", resume: welcome.resume })).text, /expired/);
+  assert.equal((await act(fresh, joinFox)).name, "Ember");
+  const left = waitFor(b, p => p.players?.length === 1);
+  fresh.close(1000);
+  await left;
+});
+
+test("account reconnect restores the same fox without another login but does not survive a restart", { timeout: 10000 }, async t => {
+  const dir = mkdtempSync(join(tmpdir(), "evervale-"));
+  let town = startTown(0, dir, "accounts");
+  t.after(() => { town.stop(); rmSync(dir, { recursive: true }); });
+  await once(town.server, "listening");
+  const socket = connect(town);
+  await waitFor(socket, p => p.type === "account");
+  const { resume } = await act(socket, { type: "register", username: "Dawn", password: "abc45",
+    cloak: "Gold", weapon: "magic", reconnect: true });
+  const observer = connect(town);
+  await waitFor(observer, p => p.type === "account");
+  await act(observer, { type: "register", username: "Dusk", password: "abc45", cloak: "Night", weapon: "daggers" });
+  const lost = waitFor(observer, p => p.players?.some(f => f.disconnected));
+  socket.terminate();
+  await lost;
+  const returning = connect(town);
+  await waitFor(returning, p => p.type === "account");
+  const welcome = await act(returning, { type: "resume", resume });
+  assert.equal(welcome.name, "Dawn");
+  const switched = await request(returning, { type: "weapon", weapon: "daggers" }, p => p.profile?.weapon === "daggers");
+  assert.equal(switched.profile.cloak, "Gold");
+  const closed = once(town.server, "close");
+  town.stop();
+  await closed;
+  town = startTown(0, dir, "accounts");
+  await once(town.server, "listening");
+  const fresh = connect(town);
+  await waitFor(fresh, p => p.type === "account");
+  assert.match((await act(fresh, { type: "resume", resume: welcome.resume })).text, /expired/);
+});
+
 test("existing invitation-era players keep long passwords, ownership, position and gear", { timeout: 15000 }, async t => {
   const dir = mkdtempSync(join(tmpdir(), "evervale-"));
   const folder = join(dir, "accounts");

@@ -66,6 +66,31 @@
     </a>
     <button id="signOut" class="panel" hidden>Sign out</button>
   </header>
+  <aside id="expedition">
+    <div class="panel" id="chart">
+      <canvas id="minimap" width="144" height="94" aria-label="Region map"></canvas>
+      <small>Gold: gate · Pink: NPC</small>
+    </div>
+    <button id="partyButton" class="panel">Party <kbd>P</kbd></button>
+    <div id="allies" class="panel" hidden></div>
+  </aside>
+  <dialog id="party" class="panel" aria-labelledby="partyTitle">
+    <button id="closeParty" aria-label="Close party">×</button>
+    <div class="subtitle">Adventure party</div>
+    <h2 id="partyTitle">Players</h2>
+    <div id="partyList"></div>
+    <button id="leave" hidden>Leave party</button>
+  </dialog>
+  <section id="invitation" class="panel" hidden>
+    <span></span>
+    <button id="accept">Accept</button>
+    <button id="decline">Decline</button>
+  </section>
+  <section id="rescue" class="panel" hidden>
+    <span></span>
+    <progress aria-label="Rescue progress" value="0" hidden></progress>
+    <button id="checkpoint" hidden>Return to trail</button>
+  </section>
   <section id="task" class="panel">
     <div class="subtitle">The Whispering Bell</div>
     <div id="clue">Talk to Maribel by the inn</div>
@@ -80,13 +105,14 @@
     <small id="rollHint"></small>
   </section>
   <footer>
-    <section id="chat" aria-label="Village chat">
+    <section id="chat" aria-label="Chat">
       <div id="messages" role="log" aria-live="polite"></div>
       <form class="panel">
-        <svg width="18" height="17" viewBox="0 0 18 17" fill="currentColor" aria-hidden="true">
-          <path d="M0 0h18v13H9l-5 4v-4H0zm3 5v2h2V5zm5 0v2h2V5zm5 0v2h2V5z" fill-rule="evenodd"/>
-        </svg>
-        <input aria-label="Message the village" placeholder="Press Enter to chat" maxlength="160" autocomplete="off" disabled>
+        <select id="channel" aria-label="Chat channel">
+          <option value="village">Village</option>
+          <option value="party" disabled>Party</option>
+        </select>
+        <input aria-label="Chat message" placeholder="Press Enter to chat" maxlength="160" autocomplete="off" disabled>
         <button type="submit" aria-label="Send message" disabled>↵</button>
       </form>
     </section>
@@ -152,6 +178,7 @@
     <p>“I’m not a vegetable! I’m the lookout. See those glowing pillars? Step north between them and the Guardian wakes up.”</p>
     <p>Aim at the glowing heart and hold left click. Magic fires from afar. With twin daggers, step inside the dashed ring and press <kbd>Q</kbd> for a three-hit flurry.</p>
     <p>Break its stance for double damage. Switch styles in Bag → Equipment when safe.</p>
+    <p>Press <kbd>P</kbd> to invite friends. Stand close and hold <kbd>T</kbd> for three seconds to rescue a downed ally. Moving or taking damage interrupts you.</p>
     <p>It chases whoever dealt the most damage in the last five seconds. Sidestep when its fist swings, then hit back while it recovers!</p>
     <p>Orange circles mean a giant slam! Break its stance, move clear or press <kbd>Space</kbd> just before impact.</p>
     <button>Got it <kbd>T</kbd></button>

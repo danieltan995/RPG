@@ -6,14 +6,23 @@ See [design record](DESIGN.md) for the intended game. This is a staged plan; the
 
 - Serve compiled TypeScript and original pixel artwork from one local Node HTTP process. Browser Canvas renders the world; HTML handles chat, prompts and dialogue. No external art, tracking, paid services or asset downloads at runtime.
 - Use WebSockets for shared play. Clients send input, not positions or rewards. The server runs collision and movement on a fixed tick, publishes snapshots and owns the two seats. Each client renders only its current map, switching under a fade at marked exits.
-- Loopback only, no accounts. Each tab picks an available fox (Ember or Briar) from a live character picker. The server reserves that fox until disconnect. These are not verified identities. Persist location, progression, gear and pending rolls locally, never chat. No internet access needed to play after setup.
+- Loopback only, no accounts. Each tab picks an available fox (Ember or Briar) from a live character picker. The server reserves that fox until departure or reconnect timeout. These are not verified identities. Persist location, progression, gear and pending rolls locally, never chat. No internet access needed to play after setup.
 - Acceptance: two tabs see distinct cloaks, can walk independently in eight directions, see the same movement and speech, stop when typing, collide with scenery, talk to Maribel and resume saved positions after a clean restart. A third tab cannot take an occupied seat.
 
 **Account mode:** [Open registration](README.md#private-account-mode-on-windows) runs independently of the two-fox picker. Each account chooses a unique public nickname, cloak and starting weapon. The server allows one session per account and ten simultaneous players. Keep hosted access restricted to approved players.
 
 ## Build in playable slices
 
-**Combat playtest:** the town gate leads to a separate Whisperwood map. Players can choose magic or twin daggers outside combat. The Guardian scales HP and stance with the group, chases recent damage leaders, swings at close range and can interrupt a chase to charge a giant slam. Mossprout, dodging, stagger, knockout recovery and rematches are playable. Contributors earn personal XP and share one drop. All eight equipment slots support removal and increasing rarity bonuses. This previews parts of steps 3–4 below; full quests, weapon builds and party revives remain future work.
+**v0.1.0 · Combat playtest:** the town gate leads to a separate Whisperwood map. Players can choose magic or twin daggers outside combat. The Guardian scales HP and stance with the group, chases recent damage leaders, swings at close range and can interrupt a chase to charge a giant slam. Mossprout, dodging, stagger, knockout recovery and rematches are playable. Contributors earn personal XP and share one drop. All eight equipment slots support removal and increasing rarity bonuses.
+
+### v0.2.0 · The Adventure Party (develop, playtest only)
+
+- Four-player parties in the ten-player world: click a fox or use **P** to invite, accept, decline, promote, remove or leave. Party-only chat, live teammate HP/level/location and a regional minimap with allies, NPCs, entrances and the Guardian.
+- Hold **T** nearby for 90 ticks to rescue a teammate. Restore 35% HP with 90 ticks of protection. Interrupt on movement, release or damage. Solo defeats and party wipes return to the checkpoint.
+- Keep the Guardian public. Damage dealers and successful rescuers share one loot roll and earn individual XP. Show floating damage and mark stagger's existing double damage as critical.
+- Rejoin automatically after short network drops (20-second reservation). Before promotion to `main`, playtest mixed parties and solo players on separate devices. No deployment as part of development.
+
+**Next proposal: v0.3.0 · Into the Wilderness** — ordinary creatures, expanded maps, gold and consumables.
 
 ### Every new weapon: animation checklist
 

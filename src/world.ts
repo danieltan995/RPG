@@ -6,6 +6,8 @@ export const heroes = ["Ember", "Briar"] as const;
 export type LocalHero = typeof heroes[number];
 export type Hero = string;
 export const playerLimit = 10;
+export const partyLimit = 4;
+export const reconnectSeconds = 20;
 export const cloaks = {
   Forest: { dark: "#115447", light: "#4fa851" },
   Violet: { dark: "#3b378b", light: "#8e84ef" },
@@ -24,14 +26,17 @@ export const starterCloak = (name: Hero): Cloak => name === "Briar" ? "Violet" :
 export type Region = "town" | "forest";
 export type Position = Point & { map: Region };
 export type Actor = Position & { name: Hero; dx: number; dy: number };
+export type Damage = Point & { amount: number; source: Hero; incoming: boolean; critical: boolean };
 export type Update =
   | { type: "account" }
   | { type: "full"; registered: boolean }
   | { type: "roster"; characters: { name: LocalHero; level: number; weapon: Weapon; inUse: boolean }[] }
-  | { type: "welcome"; name: Hero }
+  | { type: "welcome"; name: Hero; resume?: string }
   | { type: "state"; players: Fighter[]; encounter: EncounterState }
   | { type: "progress"; profile: Profile; roll: Roll | null; notice: string }
-  | { type: "chat"; name: Hero; text: string }
+  | { type: "chat"; name: Hero; text: string; channel?: "party" }
+  | { type: "party"; text: string; invitation?: Hero | null }
+  | { type: "damage"; hits: Damage[] }
   | { type: "error"; text: string };
 
 export const spawn: Record<LocalHero, Position> = { Ember: { map: "town", x: 0, y: 22 }, Briar: { map: "town", x: 41, y: 24 } };
@@ -41,6 +46,13 @@ export const maribel = { x: -113, y: -15 };
 export const fountain = { x: 0, y: -48 };
 export const talkRange = 33;
 export const tickRate = 30;
+export const reviveTicks = 3 * tickRate;
+export const reviveRange = 40;
+export const sameParty = (a: Fighter, b: Fighter) => !!a.leader && a.leader === b.leader;
+export function canRevive(a: Fighter, b: Fighter) {
+  return a.hp > 0 && b.hp === 0 && sameParty(a, b) && !a.disconnected && !b.disconnected &&
+    inClearing(a) && inClearing(b) && distance(a, b) <= reviveRange;
+}
 export const mossprout = { x: -22, y: -250 };
 export const guardianSpawn = { x: 0, y: -418 };
 export const guardianCore = (boss: Point) => ({ x: boss.x, y: boss.y - 30 });

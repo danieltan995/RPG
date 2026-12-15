@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { Encounter, fighter } from "../dist/encounter.js";
+import { newProfile, reward } from "../dist/rewards.js";
 import { checkpoint, distance, guardianAttacks, guardianCore, guardianHP, guardianSpawn,
   maxHP, maxStance, tickRate, walkable, walkSpeed, weapons } from "../dist/world.js";
 
@@ -18,6 +19,101 @@ function until(fight, team, phase) {
   for (let i = 0; i < 5 * tickRate && fight.state.phase !== phase; i++) fight.tick(team);
   assert.equal(fight.state.phase, phase);
 }
+
+function strike(fight, team, target) {
+  Object.assign(fight.state, { phase: "swing", remaining: 1, attack: "strike", targets: [{ x: target.x, y: target.y }] });
+  fight.tick(team);
+}
+
+test("only the first uninterrupted 90-tick rescue earns contribution, with 35% HP and 90 protected ticks", () => {
+  const fight = new Encounter();
+  const fallen = fox(), helper = fox("Briar", 32), second = fox("Fern", -32), solo = fox("Sky", 95);
+  const team = [fallen, helper, second, solo];
+  fallen.leader = helper.leader = second.leader = fallen.name;
+  fallen.stats.maxHP = 120;
+  fallen.hp = 8;
+  strike(fight, team, fallen);
+  assert.equal(fallen.hp, 0);
+  assert.equal(fight.hits[0].amount, 8);
+  assert.equal(fight.hits[0].incoming, true);
+  fight.cast(fallen, "dodge", aim(fallen));
+  fight.cast(fallen, "bolt", aim(fallen));
+  assert.equal(fallen.dodge, 0);
+  assert.equal(fight.state.bolts.length, 0);
+  Object.assign(fight.state, { phase: "recover", remaining: 300 });
+  for (const p of [helper, second, solo]) p.reviving = { target: fallen.name, ticks: 0 };
+  run(fight, team, 89);
+  assert.equal(solo.reviving, null);
+  assert.equal(fallen.hp, 0);
+  assert.equal(fight.contributors.size, 0);
+  fight.tick(team);
+  assert.equal(fallen.hp, 42);
+  assert.equal(fallen.protection, 90);
+  assert.equal(second.reviving, null);
+  assert.deepEqual([...fight.contributors], ["Briar"]);
+  fight.state.remaining = 300;
+  run(fight, team, 89);
+  strike(fight, team, fallen);
+  assert.equal(fallen.hp, 42);
+  assert.equal(fallen.protection, 0);
+  strike(fight, team, fallen);
+  assert.equal(fallen.hp, 8);
+  fight.cast(solo, "bolt", aim(solo));
+  fight.state.hp = 1;
+  run(fight, team, 15);
+  assert.equal(fight.state.phase, "rest");
+  const profiles = Object.fromEntries(team.map(p => [p.name, newProfile(p.name)]));
+  const progress = { profiles, roll: null };
+  reward(progress, fight.contributors, Date.now());
+  assert.deepEqual(progress.roll.eligible.sort(), ["Briar", "Sky"]);
+  assert.equal(profiles.Briar.xp, 50);
+  assert.equal(profiles.Fern.xp, 0);
+});
+
+test("movement, distance or final-tick damage cancels rescue; a party wipe leaves the public fight running", () => {
+  const fight = new Encounter(), a = fox(), b = fox("Briar", 30), solo = fox("Sky", -120);
+  const team = [a, b, solo];
+  a.leader = b.leader = a.name;
+  a.hp = 1;
+  strike(fight, team, a);
+  b.reviving = { target: a.name, ticks: 89 };
+  b.dx = 1;
+  fight.tick(team);
+  assert.equal(b.reviving, null);
+  b.dx = 0;
+  b.x = 41;
+  b.reviving = { target: a.name, ticks: 89 };
+  fight.tick(team);
+  assert.equal(b.reviving, null);
+  b.x = 30;
+  b.reviving = { target: a.name, ticks: 89 };
+  strike(fight, team, b);
+  assert.equal(b.reviving, null);
+  assert.equal(a.hp, 0);
+  assert.equal(fight.contributors.size, 0);
+  b.hp = 1;
+  strike(fight, team, b);
+  for (const p of [a, b]) {
+    assert.equal(p.y, checkpoint(p.name).y);
+    assert.equal(p.hp, p.stats.maxHP);
+    assert.equal(p.leader, a.name);
+  }
+  assert.equal(fight.state.phase, "impact");
+});
+
+test("simultaneous stagger hits report individual critical damage once, capped by remaining HP", () => {
+  const fight = new Encounter(), team = [fox("Briar", -16), fox("Fern", 16)];
+  fight.tick(team);
+  Object.assign(fight.state, { phase: "stagger", remaining: 30, hp: 13 });
+  for (const p of team) {
+    p.weapon = "daggers";
+    fight.cast(p, "bolt", aim(p));
+  }
+  fight.tick(team);
+  assert.deepEqual(fight.hits.map(h => [h.source, h.amount, h.critical]), [["Briar", 10, true], ["Fern", 3, true]]);
+  fight.tick(team);
+  assert.equal(fight.hits.length, 0);
+});
 
 test("the Guardian pursues at running speed, commits to a short swing and cools down for one second", t => {
   t.mock.method(Math, "random", () => .9);

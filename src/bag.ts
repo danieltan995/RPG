@@ -96,7 +96,7 @@ function showStats(profile: Profile) {
     : "Base includes your level bonus. Stagger doubles spell damage.";
 }
 
-export function setupBag(socket: WebSocket, stop: () => void) {
+export function setupBag(send: (message: object) => void, stop: () => void) {
   let combat = false;
   let hideReward = 0, countdown = 0;
   let page = 0;
@@ -104,7 +104,7 @@ export function setupBag(socket: WebSocket, stop: () => void) {
   let current: Profile;
   for (const button of weaponButtons) {
     button.onclick = () => {
-      if (button.id !== current.weapon) socket.send(JSON.stringify({ type: "weapon", weapon: button.id }));
+      if (button.id !== current.weapon) send({ type: "weapon", weapon: button.id });
     };
   }
   tabs.forEach((tab, index) => {
@@ -135,7 +135,7 @@ export function setupBag(socket: WebSocket, stop: () => void) {
     button.textContent = worn ? "Unequip" : "Equip";
     button.setAttribute("aria-label", `${button.textContent} ${item.name}`);
     button.disabled = combat;
-    button.onclick = () => socket.send(JSON.stringify({ type: worn ? "unequip" : "equip", id: item.id }));
+    button.onclick = () => send({ type: worn ? "unequip" : "equip", id: item.id });
     return button;
   }
 
@@ -194,7 +194,7 @@ export function setupBag(socket: WebSocket, stop: () => void) {
       button.classList.toggle("chosen", choice === vote);
       button.onclick = () => {
         buttons.forEach(b => b.disabled = true);
-        socket.send(JSON.stringify({ type: "vote", choice, id: roll.item.id }));
+        send({ type: "vote", choice, id: roll.item.id });
       };
       return button;
     });

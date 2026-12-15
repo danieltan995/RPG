@@ -1,12 +1,14 @@
 import {
-  attackBonus, checkpoint, clearing, distance, dodgeTicks, guardianAttacks, guardianBody,
+  attackBonus, canRevive, checkpoint, clearing, distance, dodgeTicks, guardianAttacks, guardianBody,
   guardianCore, guardianHP, guardianSpawn, inClearing, maxHP, maxStance, meleeRange,
-  starterCloak, starterWeapon, step, tickRate, walkSpeed, weapons,
-  type Actor, type Cloak, type Hero, type Point, type Weapon
+  reviveTicks, sameParty, starterCloak, starterWeapon, step, tickRate, walkSpeed, weapons,
+  type Actor, type Cloak, type Damage, type Hero, type Point, type Weapon
 } from "./world.ts";
 
 export type Skill = "bolt" | "burst" | "dodge";
 export type Fighter = Actor & {
+  leader: Hero | null; level: number; disconnected: boolean;
+  reviving: { target: Hero; ticks: number } | null; protection: number;
   cloak: Cloak;
   weapon: Weapon;
   nextHand: -1 | 1;
@@ -29,9 +31,15 @@ export type EncounterState = {
   targets: Point[]; bolts: Bolt[]; slashes: Slash[]; hit: number;
 };
 
-export function fighter(actor: Actor, stats = { maxHP, power: 0, stance: 0 }, weapon = starterWeapon(actor.name), cloak = starterCloak(actor.name)): Fighter {
-  return { ...actor, stats, weapon, cloak, nextHand: -1, casting: null, hp: stats.maxHP, bolt: 0, burst: 0, charges: 2, recharge: 0,
+export function fighter(actor: Actor, stats = { maxHP, power: 0, stance: 0 }, weapon = starterWeapon(actor.name), cloak = starterCloak(actor.name), level = 1): Fighter {
+  return { ...actor, stats, weapon, cloak, level, leader: null, disconnected: false, reviving: null, protection: 0,
+    nextHand: -1, casting: null, hp: stats.maxHP, bolt: 0, burst: 0, charges: 2, recharge: 0,
     dodge: 0, dash: { x: 0, y: 0 }, hurt: 0 };
+}
+
+export function respawn(p: Fighter) {
+  const fresh = fighter({ ...checkpoint(p.name), name: p.name, dx: 0, dy: 0 }, p.stats, p.weapon, p.cloak, p.level);
+  Object.assign(p, fresh, { leader: p.leader, disconnected: p.disconnected });
 }
 
 function fresh(): EncounterState {
@@ -41,6 +49,7 @@ function fresh(): EncounterState {
 }
 
 function advance(p: Fighter, boss: Point) {
+  if (!p.hp) return false;
   const busy = p.dx || p.dy || p.hurt || p.dodge || p.bolt || p.burst || p.recharge || p.casting;
   if (p.casting && ++p.casting.age > (p.casting.strong ? 10 : 7)) p.casting = null;
   if (p.hurt) p.hurt--;
@@ -63,6 +72,7 @@ function advance(p: Fighter, boss: Point) {
 
 export class Encounter {
   state = fresh();
+  readonly hits: Damage[] = [];
   readonly contributors = new Set<Hero>();
   private clock = 0;
   private recent: { owner: Hero; damage: number; expires: number }[] = [];
@@ -75,7 +85,7 @@ export class Encounter {
 
   cast(p: Fighter, skill: Skill, aim: Point) {
     const s = this.state;
-    if (!inClearing(p) || s.phase === "rest" || p.dodge) return;
+    if (!p.hp || p.reviving || !inClearing(p) || s.phase === "rest" || p.dodge) return;
     const length = Math.hypot(aim.x, aim.y);
     if (!Number.isFinite(length) || length < 0.01) return;
     const x = aim.x / length, y = aim.y / length;
@@ -109,6 +119,8 @@ export class Encounter {
     s.hit = 5;
     this.contributors.add(attack.owner);
     const damage = attack.damage * (s.phase === "stagger" ? 2 : 1);
+    this.hits.push({ ...guardianCore(s.guardian), source: attack.owner, amount: Math.min(s.hp, damage),
+      critical: s.phase === "stagger", incoming: false });
     this.recent.push({ owner: attack.owner, damage, expires: this.clock + 5 * tickRate });
     s.hp = Math.max(0, s.hp - damage);
     if (!s.hp) {
@@ -163,7 +175,7 @@ export class Encounter {
     s.slashes = s.slashes.filter(slash => slash.age < 5);
   }
 
-  private chase(inside: Fighter[]) {
+  private chase(inside: Fighter[], bodies: Fighter[]) {
     const s = this.state, boss = s.guardian;
     const damage = new Map<Hero, number>();
     for (const hit of this.recent) damage.set(hit.owner, (damage.get(hit.owner) ?? 0) + hit.damage);
@@ -192,19 +204,52 @@ export class Encounter {
       const x = boss.x + Math.cos(angle + turn) * stride;
       const y = boss.y + Math.sin(angle + turn) * stride;
       if (Math.abs(x) > edge || y < north || y > south) continue;
-      if (inside.some(p => distance(p, { x, y }) <= guardianBody)) continue;
+      if (bodies.some(p => distance(p, { x, y }) <= guardianBody)) continue;
       s.guardian = { x, y };
       break;
     }
   }
 
   tick(players: Fighter[]) {
+    this.hits.length = 0;
+    const changed = this.simulate(players);
+    let recovering = false;
+    for (const p of players) {
+      if (p.protection) {
+        p.protection--;
+        recovering = true;
+      }
+      if (!p.hp && !players.some(ally => sameParty(p, ally) && ally.hp && !ally.disconnected && inClearing(ally))) {
+        respawn(p);
+        recovering = true;
+      }
+    }
+    // Resolve after impacts: a hit on the last tick still interrupts a rescue.
+    for (const p of players) {
+      const rescue = p.reviving;
+      if (!rescue) continue;
+      recovering = true;
+      const target = players.find(ally => ally.name === rescue.target);
+      if (!target || !canRevive(p, target) || p.dx || p.dy || p.dodge) {
+        p.reviving = null;
+      } else if (++rescue.ticks >= reviveTicks) {
+        target.hp = Math.ceil(target.stats.maxHP * .35);
+        target.protection = 3 * tickRate;
+        this.contributors.add(p.name);
+        p.reviving = null;
+      }
+    }
+    return changed || recovering;
+  }
+
+  private simulate(players: Fighter[]) {
     this.clock++;
     while (this.recent.length && this.recent[0]!.expires <= this.clock) this.recent.shift();
     let changed = false;
     const s = this.state;
     for (const p of players) if (advance(p, s.guardian)) changed = true;
-    const inside = players.filter(inClearing);
+    const bodies = players.filter(inClearing);
+    const inside = bodies.filter(p => p.hp > 0);
     if (s.hit) s.hit--;
     if (s.phase === "rest") {
       if (--s.remaining === 0) {
@@ -231,11 +276,15 @@ export class Encounter {
     }
     this.attacks(inside);
     if (!s.hp) {
-      for (const p of inside) p.hp = p.stats.maxHP;
+      for (const p of bodies) {
+        p.hp = p.stats.maxHP;
+        p.reviving = null;
+        p.protection = 0;
+      }
       return true;
     }
     if (s.remaining && --s.remaining > 0) {
-      if (s.phase === "chase") this.chase(inside);
+      if (s.phase === "chase") this.chase(inside, bodies);
       return true;
     }
     if (s.phase === "warning" || s.phase === "swing") {
@@ -245,12 +294,18 @@ export class Encounter {
       s.remaining = impactTicks;
       for (const p of inside) {
         // A pair of overlapping telegraphs still resolves as one attack.
-        if (p.dodge || !s.targets.some(t => distance(t, p) <= attack.radius)) continue;
+        if (p.dodge || p.protection || !s.targets.some(t => distance(t, p) <= attack.radius)) continue;
+        this.hits.push({ x: p.x, y: p.y - 20, amount: Math.min(p.hp, attack.damage),
+          source: p.name, incoming: true, critical: false });
         p.hp = Math.max(0, p.hp - attack.damage);
-        p.hurt = 12;
-        if (!p.hp) Object.assign(p, fighter({ ...checkpoint(p.name), name: p.name, dx: 0, dy: 0 }, p.stats, p.weapon, p.cloak));
+        p.reviving = null;
+        p.hurt = p.hp ? 12 : 0;
+        if (!p.hp) {
+          p.dx = p.dy = 0;
+          p.casting = null;
+        }
       }
-      if (!inside.some(inClearing)) this.reset();
+      if (!inside.some(p => p.hp)) this.reset();
     } else if (s.phase === "impact") {
       s.phase = "recover";
       s.remaining = tickRate - impactTicks;
@@ -270,7 +325,7 @@ export class Encounter {
       } else {
         s.phase = "chase";
         s.remaining = 2 * tickRate;
-        this.chase(inside);
+        this.chase(inside, bodies);
       }
     }
     return true;

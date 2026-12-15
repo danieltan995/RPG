@@ -4,14 +4,15 @@ import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { WebSocketServer, WebSocket } from "ws";
 import { openAccounts } from "./accounts.ts";
-import { heroes, spawn, gates, checkpoint, inClearing, playerLimit, tickRate, walkable, type Hero, type Position, type Update } from "./world.ts";
-import { Encounter, fighter, type Fighter } from "./encounter.ts";
+import { canRevive, heroes, spawn, gates, checkpoint, inClearing, playerLimit, reconnectSeconds, sameParty, tickRate, walkable, type Hero, type Position, type Update } from "./world.ts";
+import { Encounter, fighter, respawn, type Fighter } from "./encounter.ts";
+import { Parties } from "./party.ts";
 import { choices, newProfile, readProgress, reward, settle, stats, type LegacyNames, type Progress } from "./rewards.ts";
 
 const assets = new Map<string, readonly [string, string]>([
   ["/", ["public/index.html", "text/html"]],
   ["/style.css", ["public/style.css", "text/css"]],
-  ...["client", "world", "art", "rewards", "bag"].map(name => [`/${name}.js`, [`dist/${name}.js`, "text/javascript"]] as const)
+  ...["client", "world", "art", "rewards", "bag", "social"].map(name => [`/${name}.js`, [`dist/${name}.js`, "text/javascript"]] as const)
 ] as const);
 
 function load(file: string, legacy?: LegacyNames): Record<Hero, Position> {
@@ -59,6 +60,12 @@ export function startTown(port: number, root: string, mode: TownMode = "local") 
   const progress: Progress = existsSync(progressFile) ? readProgress(readFileSync(progressFile, "utf8"), accounts?.legacy)
     : { profiles: accounts ? Object.create(null) : { Ember: newProfile("Ember"), Briar: newProfile("Briar") }, roll: null };
   const players = new Map<WebSocket, Fighter>();
+  const world = new Map<Hero, Fighter>();
+  const waiting = new Map<string, { actor: Fighter; expires: number }>();
+  const pendingPongs = new Set<WebSocket>();
+  const parties = new Parties(world, (name, message) => {
+    for (const [socket, p] of players) if (p.name === name) send(socket, message);
+  });
   const encounter = new Encounter();
   let saveFailed = false;
   const server = createServer((request, response) => {
@@ -84,16 +91,13 @@ export function startTown(port: number, root: string, mode: TownMode = "local") 
     for (const socket of players.keys()) socket.send(payload);
   }
   function publish() {
-    broadcast({ type: "state", players: Array.from(players.values()), encounter: encounter.state });
-  }
-  function inUse(name: Hero) {
-    return Array.from(players.values()).some(player => player.name === name);
+    broadcast({ type: "state", players: Array.from(world.values()), encounter: encounter.state });
   }
   function publishRoster() {
     if (accounts) return;
     const characters = heroes.map(name => {
       const { level, weapon } = progress.profiles[name]!;
-      return { name, level, weapon, inUse: inUse(name) };
+      return { name, level, weapon, inUse: world.has(name) };
     });
     for (const socket of sockets.clients) {
       if (!players.has(socket)) send(socket, { type: "roster", characters });
@@ -141,9 +145,22 @@ export function startTown(port: number, root: string, mode: TownMode = "local") 
 
   sockets.on("connection", socket => {
     socket.on("error", error => console.error("Village connection:", error.message));
+    socket.on("pong", () => pendingPongs.delete(socket));
     if (accounts) send(socket, { type: "account" });
     else publishRoster();
     let signingIn = false;
+    let resume: string | undefined;
+    function welcome(actor: Fighter, retry: boolean) {
+      const { name } = actor;
+      actor.disconnected = false;
+      players.set(socket, actor);
+      world.set(name, actor);
+      resume = retry ? randomUUID() : undefined;
+      send(socket, { type: "welcome", name, ...(resume ? { resume } : {}) });
+      sendProgress(socket, name);
+      publish();
+      publishRoster();
+    }
 
     socket.on("message", async data => {
       let message;
@@ -155,12 +172,22 @@ export function startTown(port: number, root: string, mode: TownMode = "local") 
       }
       const actor = players.get(socket);
       if (!actor) {
-        let name: Hero | undefined;
-        if (accounts) {
-          if (signingIn) {
-            send(socket, { type: "error", text: "Sign-in already in progress." });
+        if (signingIn) {
+          send(socket, { type: "error", text: "Sign-in already in progress." });
+          return;
+        }
+        if (message?.type === "resume") {
+          const held = waiting.get(message.resume);
+          if (!held || held.expires <= Date.now()) {
+            send(socket, { type: "error", text: "Reconnect expired. Please sign in again." });
             return;
           }
+          waiting.delete(message.resume);
+          welcome(held.actor, true);
+          return;
+        }
+        let name: Hero | undefined;
+        if (accounts) {
           signingIn = true;
           try {
             const result = await accounts.authenticate(message);
@@ -170,7 +197,7 @@ export function startTown(port: number, root: string, mode: TownMode = "local") 
               return;
             }
             name = result.name;
-            if (players.size >= playerLimit) {
+            if (world.size >= playerLimit) {
               send(socket, { type: "full", registered: message.type === "register" });
               return;
             }
@@ -190,23 +217,41 @@ export function startTown(port: number, root: string, mode: TownMode = "local") 
         } else {
           name = heroes.find(hero => message?.type === "join" && hero === message.name);
         }
-        if (!name || inUse(name)) {
+        if (!name || world.has(name)) {
           send(socket, { type: "error", text: name ? `${name} is already in use.` : "Choose an available character." });
           return;
         }
         const profile = progress.profiles[name]!;
-        players.set(socket, fighter({ ...positions[name]!, name, dx: 0, dy: 0 }, stats(profile), profile.weapon, profile.cloak));
-        send(socket, { type: "welcome", name });
-        sendProgress(socket, name);
-        publish();
-        publishRoster();
+        welcome(fighter({ ...positions[name]!, name, dx: 0, dy: 0 }, stats(profile), profile.weapon, profile.cloak, profile.level),
+          message.reconnect === true);
         return;
       }
       const { name } = actor;
       const profile = progress.profiles[name]!;
-      if (message?.type === "move" && [-1, 0, 1].includes(message.dx) && [-1, 0, 1].includes(message.dy)) {
+      if (message?.type === "party") {
+        const error = parties.act(actor, message.action, message.target);
+        if (error) send(socket, { type: "error", text: error });
+        else publish();
+      } else if (message?.type === "revive") {
+        if (message.target === null) {
+          actor.reviving = null;
+        } else {
+          const target = world.get(message.target);
+          if (!target || !canRevive(actor, target) || actor.dx || actor.dy || actor.dodge) {
+            send(socket, { type: "error", text: "Stand still next to a downed party member." });
+            return;
+          }
+          actor.reviving = { target: target.name, ticks: 0 };
+        }
+        publish();
+      } else if (message?.type === "checkpoint" && !actor.hp) {
+        respawn(actor);
+        publish();
+      } else if (message?.type === "move" && [-1, 0, 1].includes(message.dx) && [-1, 0, 1].includes(message.dy)) {
+        if (!actor.hp) return;
         actor.dx = message.dx;
         actor.dy = message.dy;
+        if (actor.dx || actor.dy) actor.reviving = null;
         publish();
       } else if (message?.type === "cast" && ["bolt", "burst", "dodge"].includes(message.skill)
           && Number.isFinite(message.x) && Number.isFinite(message.y)) {
@@ -249,39 +294,67 @@ export function startTown(port: number, root: string, mode: TownMode = "local") 
           actor.stats = stats(profile);
           actor.hp = actor.stats.maxHP;
           updateProgress({ [name]: `${remove ? "Unequipped" : "Equipped"} ${item.name}` });
-          publish();
         }
         publish();
       } else if (message?.type === "chat" && typeof message.text === "string"
           && message.text.trim() && message.text.length <= 160) {
-        broadcast({ type: "chat", name, text: message.text.trim() });
+        const text = message.text.trim();
+        if (message.channel === "party") {
+          if (!actor.leader) {
+            send(socket, { type: "error", text: "Join a party to use party chat." });
+            return;
+          }
+          for (const [recipient, other] of players) {
+            if (sameParty(actor, other)) send(recipient, { type: "chat", name, text, channel: "party" });
+          }
+        } else if (message.channel === undefined || message.channel === "village") {
+          broadcast({ type: "chat", name, text });
+        } else send(socket, { type: "error", text: "Unknown chat channel." });
       } else {
         send(socket, { type: "error", text: "Invalid action or message. Chat must be 1-160 characters." });
       }
     });
-    socket.on("close", () => {
-      if (!players.delete(socket)) return;
+    socket.on("close", code => {
+      pendingPongs.delete(socket);
+      const actor = players.get(socket);
+      if (!actor) return;
+      players.delete(socket);
+      if (resume && (code === 1006 || code === 1012 || code === 1013)) {
+        actor.dx = actor.dy = 0;
+        actor.reviving = null;
+        actor.disconnected = true;
+        for (const other of world.values()) {
+          if (other.reviving?.target === actor.name) other.reviving = null;
+        }
+        parties.disconnect(actor.name);
+        waiting.set(resume, { actor, expires: Date.now() + reconnectSeconds * 1000 });
+      } else {
+        parties.leave(actor);
+        world.delete(actor.name);
+      }
       save();
       publish();
       publishRoster();
     });
   });
 
-  const clock = setInterval(() => {
+  function tick() {
     if (progress.roll) finishRoll();
     const alive = encounter.state.hp > 0;
-    if (!encounter.tick(Array.from(players.values()))) return;
+    if (!encounter.tick(Array.from(world.values()))) return;
+    if (encounter.hits.length) broadcast({ type: "damage", hits: encounter.hits });
     if (alive && encounter.state.hp === 0) {
       const notices = reward(progress, encounter.contributors, Date.now());
-      for (const p of players.values()) {
+      for (const p of world.values()) {
         if (!encounter.contributors.has(p.name)) continue;
+        p.level = progress.profiles[p.name]!.level;
         p.stats = stats(progress.profiles[p.name]!);
         p.hp = p.stats.maxHP;
       }
       updateProgress(notices);
       publishRoster();
     }
-    for (const actor of players.values()) {
+    for (const actor of world.values()) {
       // Never reload an unattended character into an active boss fight.
       const { x, y, map } = inClearing(actor) ? checkpoint(actor.name) : actor;
       const saved = positions[actor.name]!;
@@ -291,11 +364,43 @@ export function startTown(port: number, root: string, mode: TownMode = "local") 
       }
     }
     publish();
-  }, 1000 / tickRate);
-  const saveTimer = setInterval(save, 1000);
+  }
+  // Schedule against elapsed time: rounded OS timers can turn 90 intervals into over four seconds.
+  const interval = 1000 / tickRate;
+  let nextTick = performance.now() + interval;
+  let clock = setTimeout(runTick, interval);
+  function runTick() {
+    tick();
+    const now = performance.now();
+    nextTick = Math.max(nextTick + interval, now);
+    clock = setTimeout(runTick, nextTick - now);
+  }
+  const saveTimer = setInterval(() => {
+    save();
+    const now = Date.now();
+    parties.expire(now);
+    for (const [key, { actor, expires }] of waiting) {
+      if (expires > now) continue;
+      waiting.delete(key);
+      parties.leave(actor);
+      world.delete(actor.name);
+      publish();
+      publishRoster();
+    }
+  }, 1000);
+  const heartbeat = setInterval(() => {
+    for (const socket of sockets.clients) {
+      if (pendingPongs.has(socket)) socket.terminate();
+      else if (socket.readyState === WebSocket.OPEN) {
+        pendingPongs.add(socket);
+        socket.ping();
+      }
+    }
+  }, 5000);
   server.on("close", () => {
-    clearInterval(clock);
+    clearTimeout(clock);
     clearInterval(saveTimer);
+    clearInterval(heartbeat);
     save();
   });
   server.listen(port, hosted?.host ?? "127.0.0.1");
