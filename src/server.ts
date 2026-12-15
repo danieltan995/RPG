@@ -1,0 +1,328 @@
+import { createServer, type IncomingMessage } from "node:http";
+import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { join } from "node:path";
+import { WebSocketServer, WebSocket } from "ws";
+import { openAccounts } from "./accounts.ts";
+import { heroes, spawn, gates, checkpoint, inClearing, playerLimit, tickRate, walkable, type Hero, type Position, type Update } from "./world.ts";
+import { Encounter, fighter, type Fighter } from "./encounter.ts";
+import { choices, newProfile, readProgress, reward, settle, stats, type LegacyNames, type Progress } from "./rewards.ts";
+
+const assets = new Map<string, readonly [string, string]>([
+  ["/", ["public/index.html", "text/html"]],
+  ["/style.css", ["public/style.css", "text/css"]],
+  ...["client", "world", "art", "rewards", "bag"].map(name => [`/${name}.js`, [`dist/${name}.js`, "text/javascript"]] as const)
+] as const);
+
+function load(file: string, legacy?: LegacyNames): Record<Hero, Position> {
+  if (!existsSync(file)) return legacy ? Object.create(null) : structuredClone(spawn);
+  const data = JSON.parse(readFileSync(file, "utf8"));
+  const saved = legacy && data.version === 2 ? data.positions : data;
+  const positions: Record<Hero, Position> = Object.create(null);
+  for (const name of legacy && data.version === 2 ? Object.keys(saved) : heroes) {
+    const pos = saved[name];
+    // Before the split, the trail started immediately beyond town's northern limit.
+    if (pos && pos.map === undefined) pos.map = pos.y < gates.town.y ? "forest" : "town";
+    if (!pos || !walkable(pos)) throw new Error(`Invalid ${name} position in ${file}`);
+    if (legacy && data.version !== 2) {
+      const original = heroes.find(hero => hero === name);
+      if (original && legacy[original]) positions[legacy[original]] = pos;
+    } else positions[name] = pos;
+  }
+  return positions;
+}
+
+function send(socket: WebSocket, message: Update) {
+  socket.send(JSON.stringify(message));
+}
+
+type TownMode = "local" | "accounts" | { origin: string; host: string };
+
+export function startTown(port: number, root: string, mode: TownMode = "local") {
+  const hosted = typeof mode === "object" ? mode : undefined;
+  if (hosted && (!hosted.origin.startsWith("https://") || new URL(hosted.origin).origin !== hosted.origin)) {
+    throw new Error("EVERVALE_ORIGIN must be an exact HTTPS origin without a path or trailing slash.");
+  }
+  const folder = mode === "local" ? root : join(root, "accounts");
+  mkdirSync(folder, { recursive: true });
+  if (hosted) {
+    // Verify the mounted volume supports the same atomic replacement used by saves.
+    const probe = join(folder, `.write-check-${randomUUID()}`);
+    writeFileSync(probe + ".tmp", "", { flag: "wx" });
+    renameSync(probe + ".tmp", probe);
+    unlinkSync(probe);
+  }
+  const accounts = mode === "local" ? undefined : openAccounts(folder);
+  const file = join(folder, "town.json");
+  const positions = load(file, accounts?.legacy);
+  const progressFile = join(folder, "progress.json");
+  const progress: Progress = existsSync(progressFile) ? readProgress(readFileSync(progressFile, "utf8"), accounts?.legacy)
+    : { profiles: accounts ? Object.create(null) : { Ember: newProfile("Ember"), Briar: newProfile("Briar") }, roll: null };
+  const players = new Map<WebSocket, Fighter>();
+  const encounter = new Encounter();
+  let saveFailed = false;
+  const server = createServer((request, response) => {
+    const path = request.url ?? "";
+    if (request.method === "GET" && (path === "/healthz" || path === "/readyz")) {
+      response.writeHead(path === "/readyz" && saveFailed ? 503 : 200, { "Cache-Control": "no-store" }).end();
+      return;
+    }
+    const asset = assets.get(path);
+    if (!asset || request.method !== "GET") {
+      response.writeHead(404).end();
+      return;
+    }
+    const [name, mime] = asset;
+    response.writeHead(200, { "Content-Type": `${mime}; charset=utf-8`, "Cache-Control": "no-store" });
+    response.end(readFileSync(name));
+  });
+  const sockets = new WebSocketServer({ server, maxPayload: 2048,
+    verifyClient: ({ origin, req }: { origin: string; req: IncomingMessage }) =>
+      origin === (hosted?.origin ?? `http://127.0.0.1:${req.socket.localPort}`) });
+  function broadcast(message: Update) {
+    const payload = JSON.stringify(message);
+    for (const socket of players.keys()) socket.send(payload);
+  }
+  function publish() {
+    broadcast({ type: "state", players: Array.from(players.values()), encounter: encounter.state });
+  }
+  function inUse(name: Hero) {
+    return Array.from(players.values()).some(player => player.name === name);
+  }
+  function publishRoster() {
+    if (accounts) return;
+    const characters = heroes.map(name => {
+      const { level, weapon } = progress.profiles[name]!;
+      return { name, level, weapon, inUse: inUse(name) };
+    });
+    for (const socket of sockets.clients) {
+      if (!players.has(socket)) send(socket, { type: "roster", characters });
+    }
+  }
+  let dirty = false;
+  let progressDirty = false;
+  function save() {
+    try {
+      if (progressDirty) {
+        writeFileSync(progressFile + ".tmp", JSON.stringify(accounts ? { ...progress, version: 2 } : progress));
+        renameSync(progressFile + ".tmp", progressFile);
+        progressDirty = false;
+      }
+      if (dirty) {
+        writeFileSync(file + ".tmp", JSON.stringify(accounts ? { version: 2, positions } : positions));
+        renameSync(file + ".tmp", file);
+        dirty = false;
+      }
+      saveFailed = false;
+    } catch (error) {
+      saveFailed = true;
+      console.error("Cannot save Evervale:", error);
+      broadcast({ type: "error", text: "Save failed. Check the server console." });
+    }
+  }
+  function sendProgress(socket: WebSocket, name: Hero, notice = "") {
+    const roll = progress.roll?.eligible.includes(name) ? progress.roll : null;
+    send(socket, { type: "progress", profile: progress.profiles[name]!, roll, notice });
+  }
+  function updateProgress(notices: Partial<Record<Hero, string>> = {}) {
+    progressDirty = true;
+    save();
+    for (const [socket, player] of players) {
+      sendProgress(socket, player.name, Object.hasOwn(notices, player.name) ? notices[player.name] : "");
+    }
+  }
+  function finishRoll() {
+    const eligible = progress.roll?.eligible;
+    const result = settle(progress, Date.now());
+    if (!result || !eligible) return false;
+    updateProgress(Object.fromEntries(eligible.map(name => [name, result])));
+    return true;
+  }
+
+  sockets.on("connection", socket => {
+    socket.on("error", error => console.error("Village connection:", error.message));
+    if (accounts) send(socket, { type: "account" });
+    else publishRoster();
+    let signingIn = false;
+
+    socket.on("message", async data => {
+      let message;
+      try {
+        message = JSON.parse(data.toString());
+      } catch {
+        socket.close(1007, "Invalid message.");
+        return;
+      }
+      const actor = players.get(socket);
+      if (!actor) {
+        let name: Hero | undefined;
+        if (accounts) {
+          if (signingIn) {
+            send(socket, { type: "error", text: "Sign-in already in progress." });
+            return;
+          }
+          signingIn = true;
+          try {
+            const result = await accounts.authenticate(message);
+            if (socket.readyState !== WebSocket.OPEN) return;
+            if ("error" in result) {
+              send(socket, { type: "error", text: result.error });
+              return;
+            }
+            name = result.name;
+            if (players.size >= playerLimit) {
+              send(socket, { type: "full", registered: message.type === "register" });
+              return;
+            }
+            progress.profiles[name] ??= newProfile(name, result.cloak, result.weapon);
+            if (!positions[name]) {
+              const slot = Object.keys(positions).length % playerLimit;
+              positions[name] = { map: "town", x: (slot % 5 - 2) * 58, y: 22 + Math.floor(slot / 5) * 32 };
+              dirty = true;
+            }
+          } catch (error) {
+            console.error("Evervale account operation failed:", error);
+            send(socket, { type: "error", text: "Account service unavailable. Check the server console." });
+            return;
+          } finally {
+            signingIn = false;
+          }
+        } else {
+          name = heroes.find(hero => message?.type === "join" && hero === message.name);
+        }
+        if (!name || inUse(name)) {
+          send(socket, { type: "error", text: name ? `${name} is already in use.` : "Choose an available character." });
+          return;
+        }
+        const profile = progress.profiles[name]!;
+        players.set(socket, fighter({ ...positions[name]!, name, dx: 0, dy: 0 }, stats(profile), profile.weapon, profile.cloak));
+        send(socket, { type: "welcome", name });
+        sendProgress(socket, name);
+        publish();
+        publishRoster();
+        return;
+      }
+      const { name } = actor;
+      const profile = progress.profiles[name]!;
+      if (message?.type === "move" && [-1, 0, 1].includes(message.dx) && [-1, 0, 1].includes(message.dy)) {
+        actor.dx = message.dx;
+        actor.dy = message.dy;
+        publish();
+      } else if (message?.type === "cast" && ["bolt", "burst", "dodge"].includes(message.skill)
+          && Number.isFinite(message.x) && Number.isFinite(message.y)) {
+        encounter.cast(actor, message.skill, message);
+      } else if (message?.type === "vote" && choices.includes(message.choice)) {
+        const roll = progress.roll;
+        if (!roll || !roll.eligible.includes(name) || roll.item.id !== message.id || Object.hasOwn(roll.votes, name) || Date.now() >= roll.expires) {
+          send(socket, { type: "error", text: "That roll is closed or you already voted." });
+          return;
+        }
+        roll.votes[name] = message.choice;
+        if (!finishRoll()) updateProgress();
+      } else if (message?.type === "equip" || message?.type === "unequip" || message?.type === "weapon") {
+        if (inClearing(actor) && encounter.state.phase !== "rest") {
+          send(socket, { type: "error", text: "Equip outside combat." });
+          return;
+        }
+        if (message.type === "weapon") {
+          if (message.weapon !== "magic" && message.weapon !== "daggers") {
+            send(socket, { type: "error", text: "Unknown weapon." });
+            return;
+          }
+          actor.weapon = profile.weapon = message.weapon;
+          actor.casting = null;
+          updateProgress();
+          publishRoster();
+        } else {
+          const item = profile.bag.find(i => i.id === message.id);
+          if (!item) {
+            send(socket, { type: "error", text: "Item not found in your bag." });
+            return;
+          }
+          const remove = message.type === "unequip";
+          if (remove && profile.equipped[item.slot] !== item.id) {
+            send(socket, { type: "error", text: "That item is not equipped." });
+            return;
+          }
+          if (remove) delete profile.equipped[item.slot];
+          else profile.equipped[item.slot] = item.id;
+          actor.stats = stats(profile);
+          actor.hp = actor.stats.maxHP;
+          updateProgress({ [name]: `${remove ? "Unequipped" : "Equipped"} ${item.name}` });
+          publish();
+        }
+        publish();
+      } else if (message?.type === "chat" && typeof message.text === "string"
+          && message.text.trim() && message.text.length <= 160) {
+        broadcast({ type: "chat", name, text: message.text.trim() });
+      } else {
+        send(socket, { type: "error", text: "Invalid action or message. Chat must be 1-160 characters." });
+      }
+    });
+    socket.on("close", () => {
+      if (!players.delete(socket)) return;
+      save();
+      publish();
+      publishRoster();
+    });
+  });
+
+  const clock = setInterval(() => {
+    if (progress.roll) finishRoll();
+    const alive = encounter.state.hp > 0;
+    if (!encounter.tick(Array.from(players.values()))) return;
+    if (alive && encounter.state.hp === 0) {
+      const notices = reward(progress, encounter.contributors, Date.now());
+      for (const p of players.values()) {
+        if (!encounter.contributors.has(p.name)) continue;
+        p.stats = stats(progress.profiles[p.name]!);
+        p.hp = p.stats.maxHP;
+      }
+      updateProgress(notices);
+      publishRoster();
+    }
+    for (const actor of players.values()) {
+      // Never reload an unattended character into an active boss fight.
+      const { x, y, map } = inClearing(actor) ? checkpoint(actor.name) : actor;
+      const saved = positions[actor.name]!;
+      if (saved.x !== x || saved.y !== y || saved.map !== map) {
+        positions[actor.name] = { x, y, map };
+        dirty = true;
+      }
+    }
+    publish();
+  }, 1000 / tickRate);
+  const saveTimer = setInterval(save, 1000);
+  server.on("close", () => {
+    clearInterval(clock);
+    clearInterval(saveTimer);
+    save();
+  });
+  server.listen(port, hosted?.host ?? "127.0.0.1");
+  return { server, encounter, stop() {
+    save();
+    for (const socket of sockets.clients) socket.close(1001, "Town server stopped.");
+    sockets.close();
+    server.close();
+  } };
+}
+
+if (import.meta.main) {
+  const flag = process.argv[2];
+  if (flag !== undefined && flag !== "--accounts" && flag !== "--hosted") {
+    throw new Error("Usage: node dist/server.js [--accounts | --hosted]");
+  }
+  const hosted = flag === "--hosted";
+  const port = hosted ? Number(process.env.PORT ?? 8080) : flag === "--accounts" ? 4174 : 4173;
+  if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("Invalid PORT.");
+  const mode = hosted
+    ? { origin: process.env.EVERVALE_ORIGIN ?? "", host: process.env.EVERVALE_HOST ?? "0.0.0.0" }
+    : flag === "--accounts" ? "accounts" : "local";
+  const root = mode === "local" ? undefined : process.env.EVERVALE_DATA_DIR;
+  if (hosted && !root) throw new Error("Hosted mode requires EVERVALE_DATA_DIR.");
+  const town = startTown(port, root ?? ".evervale", mode);
+  const address = typeof mode === "object" ? mode.origin : `http://127.0.0.1:${port}`;
+  town.server.on("listening", () => console.log(`Evervale is ready: ${address}`));
+  process.once("SIGINT", town.stop);
+  process.once("SIGTERM", town.stop);
+}

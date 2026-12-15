@@ -1,0 +1,10 @@
+*
+!Dockerfile
+!package.json
+!package-lock.json
+!tsconfig.json
+!src
+!src/*.ts
+!public
+!public/index.html
+!public/style.css

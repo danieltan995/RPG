@@ -1,0 +1,114 @@
+apiVersion: template.openshift.io/v1
+kind: Template
+metadata:
+  name: evervale
+parameters:
+  - name: IMAGE
+    description: Full pull reference of the approved Linux image, preferably by digest
+    required: true
+  - name: ROUTE_HOST
+    description: Approved private DNS hostname without a scheme, port or path
+    required: true
+objects:
+  - apiVersion: v1
+    kind: PersistentVolumeClaim
+    metadata:
+      name: evervale-data
+    spec:
+      accessModes: [ReadWriteOnce]
+      resources:
+        requests:
+          storage: 1Gi
+  - apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: evervale
+    spec:
+      replicas: 1
+      strategy:
+        type: Recreate
+      selector:
+        matchLabels:
+          app: evervale
+      template:
+        metadata:
+          labels:
+            app: evervale
+        spec:
+          automountServiceAccountToken: false
+          securityContext:
+            runAsNonRoot: true
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: evervale
+              image: "${IMAGE}"
+              ports:
+                - name: http
+                  containerPort: 8080
+              env:
+                - name: EVERVALE_ORIGIN
+                  value: "https://${ROUTE_HOST}"
+                - name: EVERVALE_DATA_DIR
+                  value: /data
+                - name: PORT
+                  value: "8080"
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: [ALL]
+              resources:
+                requests:
+                  cpu: 100m
+                  memory: 128Mi
+                limits:
+                  cpu: 500m
+                  memory: 512Mi
+              volumeMounts:
+                - name: saves
+                  mountPath: /data
+              readinessProbe:
+                httpGet:
+                  path: /readyz
+                  port: http
+                periodSeconds: 5
+                timeoutSeconds: 3
+              livenessProbe:
+                httpGet:
+                  path: /healthz
+                  port: http
+                initialDelaySeconds: 15
+                periodSeconds: 15
+                timeoutSeconds: 3
+          volumes:
+            - name: saves
+              persistentVolumeClaim:
+                claimName: evervale-data
+  - apiVersion: v1
+    kind: Service
+    metadata:
+      name: evervale
+    spec:
+      selector:
+        app: evervale
+      ports:
+        - name: http
+          port: 8080
+          targetPort: http
+  - apiVersion: route.openshift.io/v1
+    kind: Route
+    metadata:
+      name: evervale
+      annotations:
+        haproxy.router.openshift.io/timeout-tunnel: 1h
+    spec:
+      host: "${ROUTE_HOST}"
+      to:
+        kind: Service
+        name: evervale
+      port:
+        targetPort: http
+      tls:
+        termination: edge
+        insecureEdgeTerminationPolicy: Redirect

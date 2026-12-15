@@ -1,0 +1,484 @@
+import { bolts, creatures, ground, heroSprite, objects, person, portrait } from "./art.ts";
+import { clearing, cloaks, distance, gates, heroes, inClearing, isCloak, maribel, meleeRange, mossprout, playerLimit, starterCloak, talkRange, tickRate, weapons, type Hero, type Point, type Update } from "./world.ts";
+import type { EncounterState, Fighter, Skill } from "./encounter.ts";
+import { setupBag } from "./bag.ts";
+
+const canvas = document.querySelector<HTMLCanvasElement>("#village")!;
+const ctx = canvas.getContext("2d")!;
+const input = document.querySelector<HTMLInputElement>("#chat input")!;
+const sendButton = document.querySelector<HTMLButtonElement>("#chat button")!;
+const invite = document.querySelector<HTMLAnchorElement>("#invite")!;
+const prompt = document.querySelector<HTMLElement>("#prompt")!;
+const story = document.querySelector<HTMLDialogElement>("#story")!;
+const lesson = document.querySelector<HTMLDialogElement>("#lesson")!;
+const boss = document.querySelector<HTMLElement>("#boss")!;
+const bossName = boss.querySelector("strong")!;
+const health = document.querySelector<HTMLElement>("#health")!;
+const phase = document.querySelector<HTMLElement>("#phase")!;
+const trail = document.querySelector<HTMLElement>("#trail")!;
+const locationPanel = document.querySelector<HTMLElement>("#location")!;
+const notice = document.querySelector<HTMLDialogElement>("#notice")!;
+const online = document.querySelector("#online")!;
+const messages = document.querySelector("#messages")!;
+const labels = document.querySelector("#labels")!;
+const keys = new Set<string>();
+const held = (code: string, arrow: string) => Number(keys.has(code) || keys.has(arrow));
+const movement = ["KeyW", "KeyS", "KeyA", "KeyD", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"];
+type View = Point & {
+  target: Fighter; face: Point; tag: HTMLElement; bubble: HTMLElement;
+  stabs: EncounterState["slashes"];
+};
+const players = new Map<Hero, View>();
+let self: Hero;
+let stopped = false;
+let encounter: EncounterState;
+let left = 0, top = 0;
+let firing = false, nextBolt = 0;
+let pointer: Point | undefined;
+
+function tag(text: string, style = "") {
+  const el = document.createElement("div");
+  el.className = `label ${style}`;
+  el.textContent = text;
+  labels.append(el);
+  return el;
+}
+const innkeeper = tag("Maribel");
+const sprout = tag("Mossprout");
+const gate = tag("", "gate");
+const fade = document.getElementById("fade")!;
+let traveling = false;
+let pending: Fighter[] | undefined;
+portrait(document.querySelector<HTMLCanvasElement>("#fox")!);
+const socket = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/`);
+const gear = setupBag(socket, stop);
+const picker = document.querySelector<HTMLDialogElement>("#picker")!;
+const characters = document.getElementById("characters")!;
+const availability = document.getElementById("availability")!;
+const pickerTitle = document.getElementById("pickerTitle")!;
+const account = document.querySelector<HTMLFormElement>("#account")!;
+const username = document.querySelector<HTMLInputElement>("#username")!;
+const password = document.querySelector<HTMLInputElement>("#password")!;
+const customize = document.getElementById("customize")!;
+const cloak = document.querySelector<HTMLSelectElement>("#cloak")!;
+const starter = document.querySelector<HTMLSelectElement>("#starter")!;
+for (const color of Object.keys(cloaks)) cloak.add(new Option(color, color));
+function preview() {
+  if (!isCloak(cloak.value)) throw new Error("Unknown cloak color.");
+  const sprite = heroSprite(cloak.value, starter.value === "daggers" ? "daggers" : "magic");
+  document.getElementById("preview")!.replaceChildren(sprite);
+}
+cloak.onchange = starter.onchange = preview;
+const switchAccount = document.getElementById("switchAccount")!;
+const signOut = document.getElementById("signOut")!;
+function showAccount(register: boolean) {
+  account.hidden = false;
+  account.reset();
+  pickerTitle.textContent = register ? "Create your account" : "Welcome back";
+  customize.hidden = !register;
+  if (register) preview();
+  document.getElementById("requirements")!.hidden = !register;
+  password.autocomplete = register ? "new-password" : "current-password";
+  account.querySelector("button")!.textContent = register ? "Create account and play" : "Sign in";
+  switchAccount.textContent = register ? "Already registered? Sign in" : "Create account";
+  availability.textContent = register ? "Your nickname will appear above your fox and in chat." : "Sign in to play your own fox.";
+  username.focus();
+}
+switchAccount.onclick = () => showAccount(!!customize.hidden);
+account.onsubmit = event => {
+  event.preventDefault();
+  if (account.inert || socket.readyState !== WebSocket.OPEN) return;
+  const register = !customize.hidden;
+  const length = Array.from(password.value).length;
+  if (register && (length < 5 || length > 15)) {
+    availability.textContent = "Use a password of 5–15 characters.";
+    password.focus();
+    return;
+  }
+  account.inert = true;
+  availability.textContent = register ? "Creating account…" : "Signing in…";
+  const action = register ? { type: "register", cloak: cloak.value, weapon: starter.value } : { type: "login" };
+  socket.send(JSON.stringify({ ...action, username: username.value, password: password.value }));
+  password.value = "";
+};
+signOut.onclick = () => location.reload();
+const cards = new Map(heroes.map(name => {
+  const button = document.createElement("button");
+  button.disabled = true;
+  const title = document.createElement("strong");
+  title.textContent = name;
+  const status = document.createElement("span");
+  button.append(title, status);
+  button.onclick = () => {
+    characters.inert = true;
+    socket.send(JSON.stringify({ type: "join", name }));
+  };
+  characters.append(button);
+  return [name, { button, status }];
+}));
+picker.oncancel = event => event.preventDefault();
+picker.showModal();
+
+function chat(name: string, text: string) {
+  const line = document.createElement("div");
+  const sender = document.createElement("b");
+  sender.textContent = `${name}: `;
+  line.append(sender, text);
+  messages.append(line);
+  if (messages.childElementCount > 50) messages.firstElementChild?.remove();
+  messages.scrollTop = messages.scrollHeight;
+}
+function meter(id: string, title: string, value: number, max: number) {
+  const fill = document.getElementById(id)!;
+  fill.style.width = `${value / max * 100}%`;
+  fill.nextElementSibling!.textContent = `${title} ${value} / ${max}`;
+}
+function showEncounter(me: Fighter) {
+  const arena = inClearing(me);
+  const woods = me.map === "forest";
+  gear.setCombat(arena && encounter.phase !== "rest");
+  innkeeper.hidden = woods;
+  sprout.hidden = !woods;
+  gate.hidden = arena;
+  boss.hidden = health.hidden = document.getElementById("skills")!.hidden = !arena;
+  locationPanel.hidden = document.getElementById("controls")!.hidden = document.getElementById("task")!.hidden = arena;
+  canvas.classList.toggle("fighting", arena);
+  document.getElementById("sky")!.classList.toggle("wounded", !!me.hurt);
+  if (!arena) {
+    locationPanel.querySelector(".title")!.textContent = woods ? "Whisperwood" : "Evervale";
+    locationPanel.querySelector(".subtitle")!.textContent = woods ? "Forest Trail" : "Town Square";
+    document.getElementById("clue")!.hidden = woods;
+    gate.textContent = woods ? "↓ Evervale" : "↑ Whisperwood";
+    trail.textContent = woods ? "↑ Mossprout & Guardian · ↓ Town" : "↑ Whisperwood · North of the fountain";
+    if (!woods && Math.abs(me.x) > 21 && me.y < -175) trail.textContent = `${me.x > 0 ? "←" : "→"} Follow the treeline to the trail`;
+    return;
+  }
+  health.textContent = `HP ${me.hp}/${me.stats.maxHP}`;
+  const size = encounter.groupSize;
+  bossName.textContent = size > 1 ? `Forest Guardian · ${size === 2 ? "Duo" : `${size} players`}` : "Forest Guardian";
+  meter("life", "HP", encounter.hp, encounter.maxHP);
+  meter("stance", "Stance", encounter.stance, encounter.maxStance);
+  const seconds = (ticks: number) => `${Math.ceil(ticks / tickRate)}s`;
+  const kit = weapons[me.weapon];
+  const melee = me.weapon === "daggers";
+  const outOfReach = melee && distance(me, encounter.guardian) > meleeRange;
+  const hint = outOfReach ? "Move inside the dashed ring!" : "Aim for the glowing heart";
+  const slam = encounter.attack === "slam";
+  const status = {
+    idle: "Awakening…",
+    chase: encounter.prey === self ? "Chasing you!" : `Chasing ${encounter.prey}`,
+    swing: "Quick slam · Sidestep!",
+    warning: `Giant root slam · ${seconds(encounter.remaining)} · Move or stagger!`,
+    impact: slam ? "Giant root slam!" : "Quick slam!",
+    recover: hint, stagger: outOfReach ? hint : "Staggered · Double damage!",
+    rest: `Victory! Wakes in ${seconds(encounter.remaining)}`
+  };
+  const text = status[encounter.phase];
+  if (phase.textContent !== text) phase.textContent = text;
+  phase.classList.toggle("danger", encounter.phase === "warning" || encounter.phase === "swing");
+  phase.classList.toggle("charged", slam && encounter.phase === "warning");
+  document.getElementById("basic")!.textContent = outOfReach ? "Get closer" : kit.bolt.name;
+  document.getElementById("burst")!.textContent = me.burst ? seconds(me.burst) : kit.burst.name;
+  document.getElementById("dodge")!.textContent = me.charges ? `Dodge ×${me.charges}` : seconds(me.recharge);
+}
+
+async function changeMap() {
+  traveling = true;
+  stop();
+  fade.hidden = false;
+  await fade.animate([{ opacity: 0 }, { opacity: 1 }], 260).finished;
+  // Apply the newest snapshot only under a fully opaque curtain.
+  setState(pending!);
+  pending = undefined;
+  await fade.animate([{ opacity: 1 }, { opacity: 0 }], 320).finished;
+  fade.hidden = true;
+  traveling = false;
+}
+function receive(actors: Fighter[]) {
+  const current = players.get(self)?.target;
+  if (pending) pending = actors;
+  else if (current && actors.some(p => p.name === self && p.map !== current.map)) {
+    pending = actors;
+    void changeMap();
+  } else setState(actors);
+}
+function setState(actors: Fighter[]) {
+  const map = actors.find(p => p.name === self)!.map;
+  for (const [name, view] of players) {
+    if (!actors.some(p => p.name === name)) {
+      view.tag.remove();
+      view.bubble.remove();
+      clearTimeout(timers.get(name));
+      timers.delete(name);
+      players.delete(name);
+    }
+  }
+  for (const actor of actors) {
+    const previous = players.get(actor.name);
+    if (previous) {
+      if (previous.target.map !== actor.map) {
+        previous.x = actor.x;
+        previous.y = actor.y;
+      }
+      if (actor.name === self && inClearing(previous.target) && !inClearing(actor)) {
+        firing = false;
+        if (distance(previous.target, actor) > 15) {
+          stop();
+          chat("Mossprout", "You're safe! Head north to try again.");
+        }
+      }
+      previous.target = actor;
+    } else {
+      const bubble = tag("", "bubble");
+      bubble.hidden = true;
+      players.set(actor.name, {
+        x: actor.x, y: actor.y, target: actor, face: { x: 0, y: 1 }, stabs: [],
+        tag: tag(actor.name, actor.name === self ? "me" : ""), bubble
+      });
+    }
+    const view = players.get(actor.name)!;
+    view.tag.hidden = actor.map !== map;
+    if (view.tag.hidden) view.bubble.hidden = true;
+    view.stabs = encounter.slashes.filter(s => s.owner === actor.name && s.age > 0).sort((a, b) => a.age - b.age);
+    if (actor.name === self) showEncounter(actor);
+  }
+  online.textContent = `${actors.length} / ${account.hidden ? heroes.length : playerLimit} online`;
+  invite.hidden = !account.hidden || actors.length >= 2;
+}
+const timers = new Map<Hero, number>();
+socket.onmessage = event => {
+  const message: Update = JSON.parse(event.data);
+  switch (message.type) {
+    case "account":
+      picker.querySelector(".subtitle")!.textContent = "Evervale · Private playtest";
+      showAccount(false);
+      break;
+    case "full": {
+      account.inert = false;
+      const nickname = username.value;
+      showAccount(false);
+      username.value = nickname;
+      password.focus();
+      availability.textContent = `${message.registered ? "Account created. " : ""}All ${playerLimit} spots are full. Sign in when a spot opens.`;
+      break;
+    }
+    case "roster":
+      picker.querySelector(".subtitle")!.textContent = "Evervale · Local playtest";
+      pickerTitle.textContent = "Choose your adventurer";
+      characters.hidden = document.getElementById("localHint")!.hidden = false;
+      for (const { name, level, weapon, inUse } of message.characters) {
+        const { button, status } = cards.get(name)!;
+        button.querySelector("canvas")?.remove();
+        button.prepend(heroSprite(starterCloak(name), weapon));
+        button.disabled = inUse;
+        status.textContent = `${weapons[weapon].name}\nLv. ${level} · ${inUse ? "In use" : "Available"}`;
+      }
+      availability.textContent = message.characters.every(c => c.inUse)
+        ? "Both are playing. Waiting for a free character…" : "Select a fox to continue their adventure.";
+      break;
+    case "welcome":
+      self = message.name;
+      signOut.hidden = account.hidden;
+      account.reset();
+      picker.close();
+      document.querySelector("#name")!.textContent = self;
+      document.title = `${self} · Evervale`;
+      input.disabled = sendButton.disabled = false;
+      break;
+    case "state":
+      encounter = message.encounter;
+      receive(message.players);
+      break;
+    case "progress":
+      document.getElementById("portrait")!.style.background = cloaks[message.profile.cloak].dark;
+      gear.update(self, message.profile, message.roll, message.notice);
+      if (message.notice) chat("Rewards", message.notice);
+      break;
+    case "chat": {
+      chat(message.name, message.text);
+      const view = players.get(message.name);
+      if (!view || view.tag.hidden) break;
+      view.bubble.textContent = message.text;
+      view.bubble.hidden = false;
+      clearTimeout(timers.get(message.name));
+      timers.set(message.name, window.setTimeout(() => view.bubble.hidden = true, 5500));
+      break;
+    }
+    case "error":
+      if (picker.open) {
+        characters.inert = false;
+        account.inert = false;
+        availability.textContent = message.text;
+        if (!account.hidden) password.focus();
+      } else chat("Town", message.text);
+      break;
+  }
+};
+socket.onclose = event => {
+  stopped = true;
+  online.textContent = "Offline";
+  input.disabled = sendButton.disabled = true;
+  invite.hidden = true;
+  signOut.hidden = true;
+  picker.close();
+  story.close();
+  lesson.close();
+  gear.inventory.close();
+  notice.querySelector("p")!.textContent = event.reason || "Lost the village connection. Check that the server is running.";
+  notice.showModal();
+};
+notice.oncancel = e => e.preventDefault();
+notice.querySelector("button")!.onclick = () => location.reload();
+function move() {
+  if (socket.readyState !== WebSocket.OPEN || !self) return;
+  const dx = held("KeyD", "ArrowRight") - held("KeyA", "ArrowLeft");
+  const dy = held("KeyS", "ArrowDown") - held("KeyW", "ArrowUp");
+  socket.send(JSON.stringify({ type: "move", dx, dy }));
+}
+function stop() {
+  firing = false;
+  if (!keys.size) return;
+  keys.clear();
+  move();
+}
+function nearby() {
+  const me = players.get(self);
+  if (!me || inClearing(me.target)) return;
+  if (me.target.map === "town" && distance(me.target, maribel) <= talkRange) return story;
+  if (me.target.map === "forest" && distance(me.target, mossprout) <= talkRange) return lesson;
+}
+function cast(skill: Skill) {
+  const me = players.get(self);
+  if (!me || !inClearing(me.target) || stopped || encounter.phase === "rest") return;
+  const x = pointer ? pointer.x * canvas.width / innerWidth - left - me.x : 0;
+  const y = pointer ? pointer.y * canvas.height / innerHeight - top - me.y + 16 : -1;
+  socket.send(JSON.stringify({ type: "cast", skill, x, y: x === 0 && y === 0 ? -1 : y }));
+}
+canvas.onpointermove = e => pointer = { x: e.clientX, y: e.clientY };
+canvas.onpointerdown = e => {
+  const me = players.get(self);
+  if (!me || !inClearing(me.target) || e.button !== 0 || encounter.phase === "rest") return;
+  input.blur();
+  pointer = { x: e.clientX, y: e.clientY };
+  firing = true;
+  cast("bolt");
+  nextBolt = performance.now() + 100;
+};
+window.addEventListener("pointerup", () => firing = false);
+window.addEventListener("pointercancel", () => firing = false);
+document.querySelector<HTMLFormElement>("#chat form")!.onsubmit = event => {
+  event.preventDefault();
+  const text = input.value.trim();
+  if (text && socket.readyState === WebSocket.OPEN) {
+    socket.send(JSON.stringify({ type: "chat", text }));
+  }
+  input.value = "";
+  input.blur();
+};
+input.onfocus = stop;
+story.querySelector("button")!.onclick = () => story.close();
+lesson.querySelector("button")!.onclick = () => lesson.close();
+window.addEventListener("keydown", event => {
+  if (event.altKey || event.ctrlKey || event.metaKey || event.isComposing || stopped) return;
+  if (event.target === input) {
+    if (event.key === "Escape") input.blur();
+    return;
+  }
+  if (event.repeat || !self || traveling) return;
+  if (gear.inventory.open) {
+    if (event.code === "KeyI") gear.inventory.close();
+    return;
+  }
+  if (story.open || lesson.open) {
+    if (event.code === "KeyT") (story.open ? story : lesson).close();
+    return;
+  }
+  if (event.code === "KeyI") {
+    gear.bag.click();
+  } else if (event.key === "Enter" && !(event.target instanceof HTMLAnchorElement || event.target instanceof HTMLButtonElement)) {
+    event.preventDefault();
+    input.focus();
+  } else if (movement.includes(event.code)) {
+    event.preventDefault();
+    keys.add(event.code);
+    move();
+  } else if (event.code === "KeyQ" || event.code === "Space") {
+    event.preventDefault();
+    cast(event.code === "KeyQ" ? "burst" : "dodge");
+  } else if (event.code === "KeyT") {
+    const dialog = nearby();
+    if (!dialog) return;
+    stop();
+    dialog.showModal();
+    if (dialog === story) document.querySelector("#clue")!.textContent = "Rowan’s clue: the tree that drinks from two streams";
+  }
+});
+window.addEventListener("keyup", e => { if (keys.delete(e.code)) move(); });
+window.addEventListener("blur", stop);
+window.addEventListener("pagehide", () => socket.close());
+window.addEventListener("pageshow", event => { if (event.persisted) location.reload(); });
+
+function resize() {
+  const zoom = Math.max(innerWidth / 740, innerHeight / 460, Math.min(innerWidth / 572, innerHeight / 332), 1);
+  canvas.width = Math.round(innerWidth / zoom);
+  canvas.height = Math.round(innerHeight / zoom);
+  ctx.imageSmoothingEnabled = false;
+}
+window.addEventListener("resize", resize);
+resize();
+let last = performance.now();
+function frame(now: number) {
+  if (stopped) return;
+  const blend = 1 - Math.exp(-(now - last) / 30);
+  last = now;
+  for (const p of players.values()) {
+    const target = p.target;
+    p.x += (target.x - p.x) * blend;
+    p.y += (target.y - p.y) * blend;
+    if (target.dx || target.dy) p.face = { x: target.dx, y: target.dy };
+  }
+  const local = players.get(self);
+  const focus = local ?? { x: 0, y: 22 };
+  if (firing && local && !local.target.bolt && !local.target.dodge && now >= nextBolt) {
+    cast("bolt");
+    nextBolt = now + 100;
+  }
+  const map = local?.target.map ?? "town";
+  const approach = map === "forest" ? Math.min(1, Math.max(0, (focus.y + 228) / (clearing.entrance + 228))) : 0;
+  left = Math.round(canvas.width / 2 - focus.x * (1 - approach));
+  top = Math.round(canvas.height / 2 + (18 - focus.y) * (1 - approach) + 390 * approach);
+  function label(element: HTMLElement, p: Point, lift: number) {
+    element.style.left = `${(left + p.x) * 100 / canvas.width}%`;
+    element.style.top = `${(top + p.y - lift) * 100 / canvas.height}%`;
+  }
+  ctx.setTransform(1, 0, 0, 1, left, top);
+  ground(ctx, now, map);
+  const obscuring = map === "forest" && Array.from(players.values()).some(p =>
+    p.target.map === map && p.y < encounter.guardian.y && p.y > encounter.guardian.y - 80 &&
+    Math.abs(p.x - encounter.guardian.x) < 52);
+  const draw = map === "town" ? objects(ctx, focus, now)
+    : creatures(ctx, encounter, now, local?.target.weapon === "daggers" && inClearing(local.target), obscuring);
+  label(gate, gates[map], map === "town" ? 43 : -36);
+  label(sprout, mossprout, distance(focus, mossprout) < 38 ? 58 : 35);
+  if (map === "town") draw.push({ y: maribel.y, paint: () => person(ctx, maribel.x, maribel.y, "Maribel", now, false, { x: 0, y: 1 }) });
+  label(innkeeper, maribel, 54);
+  for (const [name, p] of players) {
+    if (p.target.map !== map) continue;
+    draw.push({ y: p.y, paint: () => {
+      if (p.target.dodge) ctx.globalAlpha = .5;
+      person(ctx, p.x, p.y, p.target.cloak, now, !!(p.target.dx || p.target.dy), p.face, p.target.weapon, p.stabs, p.target.casting);
+      ctx.globalAlpha = 1;
+    } });
+    const lift = p.target.weapon === "daggers" && inClearing(p.target) ? 52 : 38;
+    label(p.tag, p, lift);
+    if (!p.bubble.hidden) label(p.bubble, p, lift + 3 + 28 * canvas.height / innerHeight);
+  }
+  draw.sort((a, b) => a.y - b.y);
+  for (const part of draw) part.paint();
+  if (map === "forest") bolts(ctx, encounter);
+  const dialog = nearby();
+  prompt.hidden = !dialog || story.open || lesson.open;
+  if (!prompt.hidden) prompt.querySelector("span")!.textContent = dialog === story ? "Talk to Maribel" : "Talk to Mossprout";
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);

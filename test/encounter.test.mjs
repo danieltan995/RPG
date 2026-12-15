@@ -1,0 +1,323 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { Encounter, fighter } from "../dist/encounter.js";
+import { checkpoint, distance, guardianAttacks, guardianCore, guardianHP, guardianSpawn,
+  maxHP, maxStance, tickRate, walkable, walkSpeed, weapons } from "../dist/world.js";
+
+function fox(name = "Ember", x = 0, y = -360) {
+  return fighter({ name, x, y, map: "forest", dx: 0, dy: 0 });
+}
+function aim(p, boss = guardianSpawn) {
+  const core = guardianCore(boss);
+  return { x: core.x - p.x, y: core.y - p.y + 16 };
+}
+function run(fight, players, ticks) {
+  for (let i = 0; i < ticks; i++) fight.tick(players);
+}
+function until(fight, team, phase) {
+  for (let i = 0; i < 5 * tickRate && fight.state.phase !== phase; i++) fight.tick(team);
+  assert.equal(fight.state.phase, phase);
+}
+
+test("the Guardian pursues at running speed, commits to a short swing and cools down for one second", t => {
+  t.mock.method(Math, "random", () => .9);
+  for (let y = -145; y >= -360; y--) assert.ok(walkable({ map: "forest", x: 0, y }));
+  const fight = new Encounter();
+  const p = fox("Ember", 0, -287);
+  fight.cast(p, "bolt", aim(p));
+  run(fight, [p], 90);
+  assert.equal(fight.state.phase, "idle");
+  assert.equal(fight.state.bolts.length, 0);
+  p.dy = -1;
+  run(fight, [p], 2);
+  p.dy = 0;
+  assert.equal(fight.state.phase, "chase");
+  assert.ok(Math.abs(distance(fight.state.guardian, guardianSpawn) - walkSpeed / tickRate) < .001);
+  until(fight, [p], "swing");
+  const boss = fight.state.guardian;
+  assert.ok(distance(p, boss) <= guardianAttacks.strike.reach);
+  assert.ok(walkable({ map: "forest", ...guardianSpawn }, boss));
+  assert.ok(!walkable({ map: "forest", ...boss }, boss));
+  run(fight, [p], guardianAttacks.strike.swingTicks - 1);
+  assert.equal(p.hp, maxHP);
+  fight.tick([p]);
+  assert.equal(p.hp, 66);
+  run(fight, [p], tickRate - 1);
+  assert.equal(fight.state.phase, "recover");
+  fight.tick([p]);
+  assert.equal(fight.state.phase, "swing");
+  p.dx = 1;
+  run(fight, [p], fight.state.remaining);
+  assert.equal(p.hp, 66);
+});
+
+test("the chase switches to the recent damage leader and ignores anyone outside the arena", () => {
+  const fight = new Encounter(), a = fox("Ember", -94), b = fox("Briar", 88);
+  b.weapon = "magic";
+  const team = [a, b];
+  fight.tick(team);
+  assert.equal(fight.state.prey, "Briar");
+  fight.cast(a, "bolt", aim(a, fight.state.guardian));
+  run(fight, team, 16);
+  assert.equal(fight.state.prey, "Ember");
+  fight.cast(b, "burst", aim(b, fight.state.guardian));
+  run(fight, team, 16);
+  assert.equal(fight.state.prey, "Briar");
+  Object.assign(b, checkpoint(b.name));
+  fight.tick(team);
+  assert.equal(fight.state.prey, "Ember");
+  fight.tick([]);
+  assert.deepEqual(fight.state.guardian, guardianSpawn);
+});
+
+test("the Guardian can go around the other fox to reach a damage leader near the wall", t => {
+  t.mock.method(Math, "random", () => .9);
+  const fight = new Encounter(), a = fox("Ember", 155, -480), b = fox("Briar", 100, -447);
+  fight.cast(a, "bolt", aim(a));
+  for (let i = 0; i < 4 * tickRate && fight.state.phase !== "swing"; i++) {
+    fight.tick([a, b]);
+    assert.ok(walkable(b, fight.state.guardian));
+  }
+  assert.equal(fight.state.phase, "swing");
+  assert.equal(fight.state.prey, "Ember");
+});
+
+test("a long pursuit can turn into a charged slam without a melee hit", t => {
+  t.mock.method(Math, "random", () => 0);
+  const fight = new Encounter(), p = fox("Ember", -160, -300);
+  run(fight, [p], 28);
+  p.dy = -1;
+  until(fight, [p], "warning");
+  assert.equal(p.hp, maxHP);
+  assert.equal(fight.state.attack, "slam");
+});
+
+test("magic casts outlast close hits, prioritize Burst, and stop on dodge or recovery", () => {
+  const fight = new Encounter(), p = fox("Ember", 0, -380);
+  fight.cast(p, "bolt", aim(p));
+  run(fight, [p], 3);
+  assert.equal(fight.state.bolts.length, 0);
+  assert.equal(p.casting.strong, false);
+  run(fight, [p], 8);
+  assert.equal(p.casting, null);
+  fight.cast(p, "burst", { x: 1, y: 0 });
+  fight.cast(p, "bolt", aim(p));
+  assert.equal(p.casting.strong, true);
+  assert.equal(p.casting.dx, 1);
+  fight.cast(p, "dodge", aim(p));
+  assert.equal(p.casting, null);
+});
+
+test("a giant slam locks both marks, hits farther after a longer charge and cannot repeat", t => {
+  t.mock.method(Math, "random", () => 0);
+  const fight = new Encounter(), a = fox("Ember", -100), b = fox("Briar", 100);
+  const team = [a, b];
+  until(fight, team, "warning");
+  assert.equal(fight.state.attack, "slam");
+  assert.equal(fight.state.targets.length, 2);
+  a.x = -15;
+  b.x = 35;
+  run(fight, team, guardianAttacks.slam.warningTicks - 1);
+  assert.equal(b.hp, 100);
+  fight.tick(team);
+  assert.equal(a.hp, 66);
+  assert.equal(b.hp, 40);
+  until(fight, team, "swing");
+  assert.equal(fight.state.attack, "strike");
+});
+
+test("breaking stance cancels the slam even with overlapping marks", t => {
+  t.mock.method(Math, "random", () => 0);
+  const fight = new Encounter(), team = [fox(), fox("Briar")];
+  until(fight, team, "warning");
+  assert.equal(fight.state.attack, "slam");
+  for (const p of team) fight.cast(p, "burst", aim(p));
+  run(fight, team, 9);
+  assert.equal(fight.state.phase, "stagger");
+  assert.deepEqual(fight.state.targets, []);
+  run(fight, team, guardianAttacks.slam.warningTicks - 9);
+  assert.equal(fight.state.attack, "strike");
+  assert.deepEqual(team.map(p => p.hp), [66, 66]);
+});
+
+test("dagger hands alternate through side-facing attacks and interleaved flurry hits", () => {
+  const fight = new Encounter(), p = fox("Briar", -54, -415);
+  const hands = [];
+  for (let tick = 0; tick < 17; tick++) {
+    if (tick % 6 === 0) fight.cast(p, "bolt", { x: 1, y: 0 });
+    if (tick === 7) fight.cast(p, "burst", { x: -1, y: 0 });
+    fight.tick([p]);
+    for (const s of fight.state.slashes) if (s.age === 1) hands.push(s.hand);
+  }
+  assert.deepEqual(hands, [-1, 1, -1, 1, -1, 1]);
+});
+
+test("dodge protects against impact, consumes a charge and recharges", () => {
+  const fight = new Encounter(), p = fox();
+  until(fight, [p], "swing");
+  run(fight, [p], fight.state.remaining - 1);
+  fight.cast(p, "dodge", { x: 1, y: 0 });
+  fight.tick([p]);
+  assert.equal(p.hp, maxHP);
+  assert.equal(p.charges, 1);
+  run(fight, [p], 4 * tickRate);
+  assert.equal(p.charges, 2);
+});
+
+test("daggers need range and aim, and each flurry hit checks distance again", () => {
+  const fight = new Encounter(), p = fox("Briar", 0, -320);
+  fight.cast(p, "bolt", aim(p));
+  run(fight, [p], 6);
+  p.y = -370;
+  fight.cast(p, "bolt", { x: 0, y: 1 });
+  run(fight, [p], 6);
+  assert.equal(fight.state.hp, guardianHP);
+  assert.equal(fight.contributors.size, 0);
+  assert.equal(fight.state.bolts.length, 0);
+  fight.cast(p, "burst", aim(p));
+  fight.cast(p, "burst", aim(p));
+  run(fight, [p], 5);
+  assert.equal(fight.state.hp, guardianHP - 18);
+  p.y = -320;
+  run(fight, [p], 6);
+  assert.equal(fight.state.hp, guardianHP - 18);
+  assert.ok(fight.contributors.has("Briar"));
+});
+
+test("misses and cooldowns matter; both foxes break one stance and cancel the strike", () => {
+  const fight = new Encounter(), a = fox(), b = fox("Briar", 15);
+  const team = [a, b];
+  fight.tick(team);
+  fight.cast(a, "bolt", { x: 1, y: 0 });
+  run(fight, team, 1);
+  assert.equal(fight.state.hp, fight.state.maxHP);
+  fight.cast(a, "burst", aim(a));
+  fight.cast(a, "burst", aim(a));
+  fight.cast(b, "burst", aim(b));
+  run(fight, team, 4);
+  assert.equal(fight.state.stance, maxStance - 50 - 14);
+  run(fight, team, 7);
+  assert.equal(fight.state.phase, "stagger");
+  assert.deepEqual(fight.state.targets, []);
+  const before = fight.state.hp;
+  fight.cast(a, "bolt", aim(a));
+  run(fight, team, 45);
+  assert.equal(fight.state.hp, before - 18);
+  assert.equal(a.hp, maxHP);
+  assert.equal(b.hp, maxHP);
+  run(fight, team, 20);
+  assert.equal(fight.state.stance, fight.state.maxStance);
+  assert.ok(fight.state.stance > maxStance);
+});
+
+test("duo scaling keeps damage, applies once per attempt and resets with an empty clearing", () => {
+  const fight = new Encounter(), a = fox(), b = fox("Briar", 15, -260);
+  const team = [a, b];
+  fight.cast(a, "bolt", aim(a));
+  run(fight, team, 10);
+  assert.equal(fight.state.hp, guardianHP - 9);
+  b.y = -360;
+  fight.tick(team);
+  const { hp, maxHP } = fight.state;
+  assert.ok(maxHP > guardianHP);
+  assert.equal(hp, maxHP - 9);
+  fight.tick([a]);
+  assert.equal(fight.state.hp, hp);
+  fight.tick(team);
+  assert.equal(fight.state.hp, hp);
+  fight.tick([]);
+  fight.tick([a]);
+  assert.equal(fight.state.maxHP, guardianHP);
+  assert.equal(fight.state.hp, guardianHP);
+});
+
+test("a mage and a dagger user can win in 2-3 minutes while evading both attacks", t => {
+  let roll = 0;
+  t.mock.method(Math, "random", () => roll++ % 2 ? .8 : .2);
+  for (const { delay, burst, missEvery } of [
+    { delay: 0, burst: 90, missEvery: 0 },
+    { delay: 2, burst: 105, missEvery: 10 }
+  ]) {
+    const fight = new Encounter(), team = [fox("Ember", -30, -374), fox("Briar", 30, -374)];
+    let ticks = 0, impacts = 0;
+    while (ticks < 180 * tickRate && fight.state.phase !== "rest") {
+      const { phase, targets, guardian, remaining } = fight.state;
+      for (const p of team) {
+        const direction = p.x > guardian.x ? -1 : 1;
+        p.dx = 0;
+        if (phase === "swing") {
+          if (distance(targets[0], p) < 29) p.dx = targets[0].x > guardian.x ? -1 : 1;
+        } else if (phase === "warning") {
+          if (remaining === 3) fight.cast(p, "dodge", { x: direction, y: 0 });
+        } else if (Math.abs(p.x - guardian.x) > 34) {
+          p.dx = direction;
+        }
+        const bolt = weapons[p.weapon].interval + delay;
+        if (ticks % bolt === 0) {
+          const miss = missEvery && (ticks / bolt + 1) % missEvery === 0;
+          fight.cast(p, "bolt", miss ? { x: 0, y: 1 } : aim(p, guardian));
+        }
+        if (ticks % burst === 0) fight.cast(p, "burst", aim(p, guardian));
+      }
+      fight.tick(team);
+      if (phase === "swing" && fight.state.phase === "impact") impacts++;
+      ticks++;
+    }
+    assert.equal(fight.state.phase, "rest");
+    assert.ok(ticks >= 120 * tickRate, `won too soon at ${ticks / tickRate}s`);
+    assert.ok(impacts > 0, "continuous casts must not prevent every strike");
+    assert.equal(fight.contributors.size, 2);
+  }
+});
+
+test("the Guardian scales to ten, locks difficulty, and keeps damage when more foxes arrive", () => {
+  const fight = new Encounter();
+  const team = Array.from({ length: 10 }, (_, i) => fox(`Scout ${i}`, i * 4 - 20));
+  fight.tick(team.slice(0, 3));
+  assert.equal(fight.state.maxHP, 15750);
+  assert.equal(fight.state.stance, 120);
+  for (const p of team.slice(0, 3)) fight.cast(p, "burst", aim(p));
+  until(fight, team.slice(0, 3), "stagger");
+  const damage = fight.state.maxHP - fight.state.hp;
+  run(fight, team, 2 * tickRate);
+  assert.equal(fight.state.maxHP, 52500);
+  assert.equal(fight.state.hp, 52500 - damage);
+  assert.equal(fight.state.maxStance, 1600);
+  fight.tick(team.slice(0, 2));
+  assert.equal(fight.state.groupSize, 10);
+  fight.tick([]);
+  assert.equal(fight.state.maxHP, guardianHP);
+});
+
+test("a knockout returns to Mossprout; the shared encounter resets only after the last player leaves", () => {
+  const fight = new Encounter(), a = fox(), b = fox("Briar");
+  a.hp = 20;
+  fight.tick([a, b]);
+  fight.cast(b, "bolt", aim(b));
+  until(fight, [a, b], "impact");
+  assert.equal(a.hp, maxHP);
+  assert.equal(a.y, checkpoint(a.name).y);
+  assert.equal(b.hp, 66);
+  assert.equal(fight.state.hp, fight.state.maxHP - 5);
+  fight.tick([a]);
+  assert.equal(fight.state.phase, "idle");
+  assert.equal(fight.state.hp, guardianHP);
+});
+
+test("a solo win grants exactly 15 seconds of peace, even if the clearing empties", () => {
+  const fight = new Encounter(), p = fox();
+  for (let i = 0; i < 500 && fight.state.phase !== "rest"; i++) {
+    fight.cast(p, "bolt", aim(p, fight.state.guardian));
+    fight.cast(p, "burst", aim(p, fight.state.guardian));
+    if (["swing", "warning"].includes(fight.state.phase) && fight.state.remaining === 3) fight.cast(p, "dodge", { x: p.x > 0 ? -1 : 1, y: 0 });
+    fight.tick([p]);
+  }
+  assert.equal(fight.state.phase, "rest");
+  assert.equal(fight.state.hp, 0);
+  run(fight, [], 15 * tickRate - 1);
+  assert.equal(fight.state.phase, "rest");
+  fight.tick([p]);
+  assert.equal(fight.state.hp, guardianHP);
+  fight.tick([p]);
+  assert.ok(["chase", "swing"].includes(fight.state.phase));
+});

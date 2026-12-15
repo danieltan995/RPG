@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Evervale · Town Square</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="style.css">
+  <script type="module" src="client.js"></script>
+</head>
+<body>
+  <canvas id="village" aria-label="Walk with WASD or arrows. T to talk. Go north around the fountain to Whisperwood. Click to attack, Q for special, Space to dodge."></canvas>
+  <div id="sky"></div>
+  <div id="labels"></div>
+  <div id="fade" hidden></div>
+  <dialog id="picker" class="panel" aria-labelledby="pickerTitle">
+    <div class="subtitle">Evervale</div>
+    <h2 id="pickerTitle">Welcome, adventurer</h2>
+    <div id="characters" hidden></div>
+    <form id="account" hidden method="post">
+      <label>Nickname
+        <input id="username" autocomplete="username" autocapitalize="none" spellcheck="false" required
+          minlength="3" maxlength="48" placeholder="Your name in Evervale">
+      </label>
+      <label>Password
+        <input id="password" type="password" autocomplete="current-password" required minlength="5" maxlength="128">
+      </label>
+      <div id="customize" hidden>
+        <div id="preview" aria-hidden="true"></div>
+        <label>Cloak color<select id="cloak"></select></label>
+        <label>Starting weapon
+          <select id="starter"><option value="magic">Magic</option><option value="daggers">Twin daggers</option></select>
+        </label>
+      </div>
+      <small id="requirements" hidden>Nickname: 3–24 characters. Password: 5–15 characters. Use a unique password for this playtest.</small>
+      <button type="submit">Sign in</button>
+      <button type="button" id="switchAccount">Create account</button>
+    </form>
+    <div id="availability" role="status">Connecting…</div>
+    <small id="localHint" hidden>No login. Anyone on this PC can play a free character.</small>
+  </dialog>
+  <header>
+    <section id="identity" class="panel">
+      <div id="portrait"><canvas id="fox" width="19" height="16"></canvas></div>
+      <div><strong id="name">Arriving…</strong> <span id="level"></span><div id="online" role="status">Connecting</div>
+        <div id="health" hidden></div>
+      </div>
+      <div class="bar experience"><span></span><b></b></div>
+      <button id="bag" disabled>Bag <kbd>I</kbd></button>
+    </section>
+    <div id="location" class="panel">
+      <div class="title">Evervale</div>
+      <div class="subtitle">Town Square</div>
+    </div>
+    <section id="boss" class="panel" hidden>
+      <strong>Forest Guardian</strong>
+      <div class="bar"><span id="life"></span><b></b></div>
+      <div class="bar"><span id="stance"></span><b></b></div>
+      <div id="phase" role="status"></div>
+    </section>
+    <a href="/" id="invite" class="panel" target="_blank" rel="noopener" aria-label="Open second tab" hidden>
+      <svg width="22" height="21" viewBox="0 0 22 21" fill="currentColor" aria-hidden="true">
+        <path d="M5 1h6v2h2v5h-2v2H5V8H3V3h2zm-2 11h10v2h2v2h1v4H0v-4h1v-2h2zM17 4h2v3h3v2h-3v3h-2V9h-3V7h3z"/>
+      </svg>
+      <span>Open second tab</span>
+    </a>
+    <button id="signOut" class="panel" hidden>Sign out</button>
+  </header>
+  <section id="task" class="panel">
+    <div class="subtitle">The Whispering Bell</div>
+    <div id="clue">Talk to Maribel by the inn</div>
+    <div id="trail">↑ Whisperwood · North of the fountain</div>
+  </section>
+  <div id="prompt" hidden><kbd>T</kbd> <span>Talk to Maribel</span></div>
+  <div id="reward" class="panel" role="status" hidden></div>
+  <section id="roll" class="panel" hidden>
+    <div class="subtitle">Guardian loot · <span id="time"></span></div>
+    <div id="drop"></div>
+    <div id="votes"></div>
+    <small id="rollHint"></small>
+  </section>
+  <footer>
+    <section id="chat" aria-label="Village chat">
+      <div id="messages" role="log" aria-live="polite"></div>
+      <form class="panel">
+        <svg width="18" height="17" viewBox="0 0 18 17" fill="currentColor" aria-hidden="true">
+          <path d="M0 0h18v13H9l-5 4v-4H0zm3 5v2h2V5zm5 0v2h2V5zm5 0v2h2V5z" fill-rule="evenodd"/>
+        </svg>
+        <input aria-label="Message the village" placeholder="Press Enter to chat" maxlength="160" autocomplete="off" disabled>
+        <button type="submit" aria-label="Send message" disabled>↵</button>
+      </form>
+    </section>
+    <div class="panel" id="controls"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> Move <kbd>T</kbd> Talk</div>
+    <div class="panel" id="skills" hidden>
+      <span><kbd>Click</kbd> <span id="basic">Bolt</span></span>
+      <span><kbd>Q</kbd> <span id="burst">Burst</span></span>
+      <span><kbd>Space</kbd> <span id="dodge">Dodge</span></span>
+    </div>
+  </footer>
+  <dialog id="inventory" class="panel" aria-labelledby="bagTitle">
+    <button id="closeBag" aria-label="Close inventory">×</button>
+    <div class="subtitle">Adventurer</div>
+    <h2 id="bagTitle"></h2>
+    <div class="bar experience"><span></span><b></b></div>
+    <div role="tablist" aria-label="Character views">
+      <button role="tab" id="bagTab" aria-controls="pack" aria-selected="true">Bag</button>
+      <button role="tab" id="equipmentTab" aria-controls="equipment" aria-selected="false" tabindex="-1">Equipment</button>
+      <button role="tab" id="statsTab" aria-controls="stats" aria-selected="false" tabindex="-1">Stats</button>
+    </div>
+    <section role="tabpanel" id="pack" aria-labelledby="bagTab">
+      <div id="bagHeader">
+        <span class="subtitle" id="bagCount"></span>
+        <div id="pages">
+          <button id="prevPage" aria-label="Previous items">‹</button>
+          <span id="pageNumber"></span>
+          <button id="nextPage" aria-label="Next items">›</button>
+        </div>
+      </div>
+      <div id="items"></div>
+      <div id="details" aria-live="polite"></div>
+    </section>
+    <section role="tabpanel" id="equipment" aria-labelledby="equipmentTab" tabindex="0" hidden>
+      <div id="weapons" role="group" aria-label="Weapon style">
+        <button id="magic">Magic</button>
+        <button id="daggers">Twin daggers</button>
+      </div>
+      <small id="weaponHint"></small>
+      <div id="loadout">
+        <div id="model" aria-hidden="true"></div>
+      </div>
+      <small>Unequip here or select an item in the Bag to change gear.</small>
+    </section>
+    <section role="tabpanel" id="stats" aria-labelledby="statsTab" tabindex="0" hidden>
+      <table>
+        <thead><tr><th>Combat stat</th><th>Base</th><th>Gear</th><th>Total</th></tr></thead>
+        <tbody></tbody>
+      </table>
+      <small id="statsHint"></small>
+    </section>
+    <small id="equipHint"></small>
+  </dialog>
+  <dialog id="story" class="panel">
+    <div class="subtitle">Adventurer’s Inn</div>
+    <h2>Maribel</h2>
+    <p>Rowan left you a note! Mind the soggy corner. A Mossprout insists it was already like that.</p>
+    <blockquote>“Find the tree that drinks from two streams. And please, don’t trust the squirrel with the blue hat.”</blockquote>
+    <button>Close <kbd>T</kbd></button>
+  </dialog>
+  <dialog id="lesson" class="panel">
+    <div class="subtitle">Whisperwood · Safe trail</div>
+    <h2>Mossprout</h2>
+    <p>“I’m not a vegetable! I’m the lookout. See those glowing pillars? Step north between them and the Guardian wakes up.”</p>
+    <p>Aim at the glowing heart and hold left click. Magic fires from afar. With twin daggers, step inside the dashed ring and press <kbd>Q</kbd> for a three-hit flurry.</p>
+    <p>Break its stance for double damage. Switch styles in Bag → Equipment when safe.</p>
+    <p>It chases whoever dealt the most damage in the last five seconds. Sidestep when its fist swings, then hit back while it recovers!</p>
+    <p>Orange circles mean a giant slam! Break its stance, move clear or press <kbd>Space</kbd> just before impact.</p>
+    <button>Got it <kbd>T</kbd></button>
+  </dialog>
+  <dialog id="notice" class="panel">
+    <h2>Evervale</h2>
+    <p role="alert"></p>
+    <button>Reconnect</button>
+  </dialog>
+</body>
+</html>
