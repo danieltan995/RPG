@@ -1,6 +1,6 @@
-import { bolts, creatures, ground, heroSprite, objects, person, portrait } from "./art.ts";
+import { aura, bolts, creatures, ground, heroSprite, objects, person, portrait } from "./art.ts";
 import { clearing, cloaks, distance, gates, heroes, inClearing, isCloak, maribel, meleeRange, mossprout, playerLimit, reconnectSeconds, sameParty, starterCloak, talkRange, tickRate, weapons, type Damage, type Hero, type Point, type Update } from "./world.ts";
-import type { EncounterState, Fighter, Skill } from "./encounter.ts";
+import type { EncounterState, Fighter, Score, Skill } from "./encounter.ts";
 import { setupBag } from "./bag.ts";
 import { setupSocial } from "./social.ts";
 
@@ -12,6 +12,11 @@ const invite = document.querySelector<HTMLAnchorElement>("#invite")!;
 const prompt = document.querySelector<HTMLElement>("#prompt")!;
 const story = document.querySelector<HTMLDialogElement>("#story")!;
 const lesson = document.querySelector<HTMLDialogElement>("#lesson")!;
+const arenaHint = document.getElementById("arenaHint")!;
+const modes = lesson.querySelectorAll<HTMLButtonElement>("[data-mode]");
+const results = document.getElementById("results")!;
+const spirit = document.getElementById("spirit")!;
+const comboCue = document.getElementById("comboCue")!;
 const boss = document.querySelector<HTMLElement>("#boss")!;
 const bossName = boss.querySelector("strong")!;
 const health = document.querySelector<HTMLElement>("#health")!;
@@ -142,6 +147,33 @@ function meter(id: string, title: string, value: number, max: number) {
   fill.style.width = `${value / max * 100}%`;
   fill.nextElementSibling!.textContent = `${title} ${value} / ${max}`;
 }
+function victory(message: Extract<Update, { type: "victory" }>) {
+  const seconds = message.ticks / tickRate;
+  document.getElementById("clearTime")!.textContent =
+    `${message.difficulty} · ${Math.floor(seconds / 60)}:${(seconds % 60).toFixed(2).padStart(5, "0")}`;
+  const support = (s: Score) => s.saved + s.healing + 25 * s.freed;
+  const tbody = results.querySelector("tbody")!;
+  tbody.replaceChildren();
+  for (const s of message.scores) {
+    const row = tbody.insertRow();
+    for (const value of [s.name, s.damage, s.rescues, s.combos, support(s)]) row.insertCell().textContent = String(value);
+    row.title = `Blocked ${s.saved} · Healed ${s.healing} · Freed ${s.freed} · Dodges ${s.dodges} · Breaks ${s.breaks}`;
+  }
+  const awards: string[] = [];
+  function award(title: string, points: (score: Score) => number) {
+    const best = Math.max(...message.scores.map(points));
+    if (best > 0) awards.push(`${title} · ${message.scores.filter(s => points(s) === best).map(s => s.name).join(", ")}`);
+  }
+  award("Teamwork MVP", s => support(s) + 35 * s.rescues + 10 * s.combos);
+  award("Perfect Dodger", s => s.dodges);
+  award("Stance Breaker", s => s.breaks);
+  document.getElementById("honors")!.textContent = awards.join("\n");
+  document.getElementById("earnings")!.textContent = message.rewards;
+  document.getElementById("reward")!.hidden = true;
+  results.hidden = false;
+}
+document.getElementById("closeResults")!.onclick = () => results.hidden = true;
+
 function showEncounter(me: Fighter) {
   const arena = inClearing(me);
   const woods = me.map === "forest";
@@ -155,17 +187,22 @@ function showEncounter(me: Fighter) {
   document.getElementById("sky")!.classList.toggle("wounded", !!me.hurt);
   if (!arena) {
     locationPanel.querySelector(".title")!.textContent = woods ? "Whisperwood" : "Evervale";
-    locationPanel.querySelector(".subtitle")!.textContent = woods ? "Forest Trail" : "Town Square";
+    locationPanel.querySelector(".subtitle")!.textContent = woods ? `Trail · ${encounter.difficulty}` : "Town Square";
+    for (const mode of modes) {
+      mode.disabled = !!me.leader && me.leader !== me.name;
+      mode.setAttribute("aria-pressed", String(mode.dataset.mode === encounter.difficulty));
+    }
     document.getElementById("clue")!.hidden = woods;
     gate.textContent = woods ? "↓ Evervale" : "↑ Whisperwood";
     trail.textContent = woods ? "↑ Mossprout & Guardian · ↓ Town" : "↑ Whisperwood · North of the fountain";
     if (!woods && Math.abs(me.x) > 21 && me.y < -175) trail.textContent = `${me.x > 0 ? "←" : "→"} Follow the treeline to the trail`;
     return;
   }
-  health.textContent = `HP ${me.hp}/${me.stats.maxHP}`;
+  health.textContent = `HP ${me.hp}/${me.stats.maxHP}${me.rescueSpent ? " · No rescue" : ""}`;
   const size = encounter.groupSize;
   const group = size > 1 ? ` · ${size === 2 ? "Duo" : `${size} players`}` : "";
-  bossName.textContent = `Forest Guardian${encounter.rage ? " · RAGE" : ""}${group}`;
+  const mode = encounter.difficulty === "Normal" ? "Forest Guardian" : `${encounter.difficulty} Guardian`;
+  bossName.textContent = `${mode}${encounter.eclipse ? " · ECLIPSE" : encounter.rage ? " · RAGE" : ""}${group}`;
   boss.classList.toggle("rage", encounter.rage);
   meter("life", encounter.vulnerability ? `+${encounter.vulnerability}% DMG · HP` : "HP", encounter.hp, encounter.maxHP);
   meter("stance", "Stance", encounter.stance, encounter.maxStance);
@@ -177,6 +214,8 @@ function showEncounter(me: Fighter) {
   const slam = encounter.attack === "slam";
   const status = {
     idle: "Awakening…",
+    prison: `Break ${encounter.prey}'s roots! · ${seconds(encounter.remaining)}`,
+    share: `Gather on ${encounter.prey} · ${seconds(encounter.remaining)}`,
     chase: encounter.prey === self ? "Chasing you!" : `Chasing ${encounter.prey}`,
     swing: encounter.combo ? `Double slam ${encounter.combo}/2 · Sidestep!` : "Quick slam · Sidestep!",
     windup: `Shockwave · ${seconds(encounter.remaining)} · Find a green lane!`,
@@ -192,6 +231,10 @@ function showEncounter(me: Fighter) {
   phase.classList.toggle("charged", slam && encounter.phase === "warning");
   document.getElementById("basic")!.textContent = outOfReach ? "Get closer" : kit.bolt.name;
   document.getElementById("burst")!.textContent = me.burst ? seconds(me.burst) : kit.burst.name;
+  document.getElementById("defend")!.textContent = me.defense ? seconds(me.defense) : melee ? "Step" : "Barrier";
+  spirit.hidden = !me.leader;
+  spirit.classList.toggle("ready", me.spirit >= 100 || !!me.link);
+  spirit.querySelector("span")!.textContent = me.link ? `Linked ${seconds(me.link)}` : `Spirit ${me.spirit}%`;
   document.getElementById("dodge")!.textContent = me.charges ? `Dodge ×${me.charges}` : seconds(me.recharge);
 }
 
@@ -254,7 +297,8 @@ function setState(actors: Fighter[]) {
       });
     }
     const view = players.get(actor.name)!;
-    const suffix = actor.disconnected ? " · Offline" : !actor.hp ? " · Downed" : actor.protection ? " · Shield" : "";
+    const suffix = actor.disconnected ? " · Offline" : !actor.hp ? " · Downed" : actor.root ? ` · Roots ${actor.root}` :
+      actor.feedback ? ` · ${actor.feedback.text}` : actor.protection || actor.shield ? " · Shield" : actor.empowered ? " · Empowered" : "";
     view.tag.textContent = actor.name + suffix;
     view.tag.classList.toggle("ally", actor !== me && sameParty(actor, me));
     view.tag.classList.toggle("down", !actor.hp);
@@ -263,8 +307,12 @@ function setState(actors: Fighter[]) {
     view.stabs = encounter.slashes.filter(s => s.owner === actor.name && s.age > 0).sort((a, b) => a.age - b.age);
     if (actor.name === self) showEncounter(actor);
   }
-  online.textContent = `${actors.filter(p => !p.disconnected).length} / ${account.hidden ? heroes.length : playerLimit} online`;
-  invite.hidden = !account.hidden || actors.length >= 2;
+  const partners = actors.filter(a => a !== me && sameParty(me, a) && a.hp && !a.disconnected);
+  const marked = partners.find(a => a.mark), exposed = partners.find(a => a.exposed === 3);
+  const cue = encounter.event?.text ?? (!me.comboDelay && marked ? `Q · Trigger ${marked.name}'s Mark` :
+    !me.comboDelay && exposed ? `Click · Trigger ${exposed.name}'s Exposed` : "");
+  comboCue.hidden = !cue;
+  comboCue.textContent = cue;
 }
 const timers = new Map<Hero, number>();
 const numbers: (Point & { element: HTMLElement; start: number })[] = [];
@@ -329,8 +377,14 @@ function onMessage(event: MessageEvent) {
       input.disabled = sendButton.disabled = false;
       break;
     case "state":
+      if (encounter && encounter.phase === "rest" && message.encounter.phase !== "rest") results.hidden = true;
       encounter = message.encounter;
+      online.textContent = `${message.online} / ${account.hidden ? heroes.length : playerLimit} online`;
+      invite.hidden = !account.hidden || message.online >= 2;
       receive(message.players);
+      break;
+    case "victory":
+      victory(message);
       break;
     case "progress":
       document.getElementById("portrait")!.style.background = cloaks[message.profile.cloak].dark;
@@ -361,7 +415,9 @@ function onMessage(event: MessageEvent) {
         account.inert = false;
         availability.textContent = message.text;
         if (!account.hidden) password.focus();
-      } else chat("Town", message.text);
+      } else if (lesson.open) arenaHint.textContent = message.text;
+      else if (gear.inventory.open) document.getElementById("equipHint")!.textContent = message.text;
+      else chat("Town", message.text);
       break;
   }
 }
@@ -464,7 +520,11 @@ document.querySelector<HTMLFormElement>("#chat form")!.onsubmit = event => {
 };
 input.onfocus = stop;
 story.querySelector("button")!.onclick = () => story.close();
-lesson.querySelector("button")!.onclick = () => lesson.close();
+document.getElementById("closeLesson")!.onclick = () => lesson.close();
+for (const mode of modes) mode.onclick = () => {
+  arenaHint.textContent = "";
+  send({ type: "difficulty", difficulty: mode.dataset.mode });
+};
 window.addEventListener("keydown", event => {
   if (event.altKey || event.ctrlKey || event.metaKey || event.isComposing || stopped) return;
   if (event.target === input || event.target === social.channel) {
@@ -484,7 +544,11 @@ window.addEventListener("keydown", event => {
     if (event.code === "KeyT") (story.open ? story : lesson).close();
     return;
   }
-  if (event.code === "KeyP") {
+  if (event.code === "KeyV" && results.querySelector("tbody")!.childElementCount) {
+    results.hidden = !results.hidden;
+  } else if (event.code === "Escape") {
+    results.hidden = true;
+  } else if (event.code === "KeyP") {
     social.open();
   } else if (event.code === "KeyI") {
     gear.bag.click();
@@ -496,6 +560,8 @@ window.addEventListener("keydown", event => {
     release();
     keys.add(event.code);
     move();
+  } else if (event.code === "KeyE" || event.code === "KeyR") {
+    cast(event.code === "KeyE" ? "defend" : "link");
   } else if (event.code === "KeyQ" || event.code === "Space") {
     event.preventDefault();
     cast(event.code === "KeyQ" ? "burst" : "dodge");
@@ -510,6 +576,7 @@ window.addEventListener("keydown", event => {
     const dialog = nearby();
     if (!dialog) return;
     stop();
+    arenaHint.textContent = "";
     dialog.showModal();
     if (dialog === story) document.querySelector("#clue")!.textContent = "Rowan’s clue: the tree that drinks from two streams";
   }
@@ -573,6 +640,19 @@ function frame(now: number) {
   label(innkeeper, maribel, 54);
   for (const [name, p] of players) {
     if (p.target.map !== map) continue;
+    if (p.target.barrier || p.target.shadow || p.target.perfect) aura(ctx, p, p.target, now, p.face);
+    if (local?.target.link && p !== local && p.target.link && sameParty(local.target, p.target)) {
+      ctx.save();
+      ctx.strokeStyle = "#8bffdf";
+      ctx.lineWidth = 2;
+      ctx.setLineDash([5, 3]);
+      ctx.lineDashOffset = -now / 80;
+      ctx.beginPath();
+      ctx.moveTo(local.x, local.y - 14);
+      ctx.lineTo(p.x, p.y - 14);
+      ctx.stroke();
+      ctx.restore();
+    }
     draw.push({ y: p.y, paint: () => {
       ctx.save();
       if (p.target.dodge || p.target.disconnected) ctx.globalAlpha = .5;
@@ -580,13 +660,13 @@ function frame(now: number) {
         ctx.translate(p.x - 14, p.y - 10);
         ctx.rotate(Math.PI / 2);
         ctx.translate(-p.x, -p.y);
-      } else if (p.target.protection) {
+      } else if (p.target.protection || p.target.shield) {
         ctx.strokeStyle = "#83fffb";
         ctx.beginPath();
         ctx.ellipse(p.x, p.y - 15, 18, 23, 0, 0, Math.PI * 2);
         ctx.stroke();
       }
-      person(ctx, p.x, p.y, p.target.cloak, now, !!(p.target.dx || p.target.dy), p.face, p.target.weapon, p.stabs, p.target.casting);
+      person(ctx, p.x, p.y, p.target.cloak, now, !!(p.target.dx || p.target.dy) && !p.target.root, p.face, p.target.weapon, p.stabs, p.target.casting, p.target);
       ctx.restore();
     } });
     const lift = !p.target.hp ? 20 : p.target.weapon === "daggers" && inClearing(p.target) ? 52 : 38;

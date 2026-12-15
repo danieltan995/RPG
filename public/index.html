@@ -57,6 +57,7 @@
       <div class="bar"><span id="life"></span><b></b></div>
       <div class="bar"><span id="stance"></span><b></b></div>
       <div id="phase" role="status"></div>
+      <div id="comboCue" hidden></div>
     </section>
     <a href="/" id="invite" class="panel" target="_blank" rel="noopener" aria-label="Open second tab" hidden>
       <svg width="22" height="21" viewBox="0 0 22 21" fill="currentColor" aria-hidden="true">
@@ -98,6 +99,18 @@
   </section>
   <div id="prompt" hidden><kbd>T</kbd> <span>Talk to Maribel</span></div>
   <div id="reward" class="panel" role="status" hidden></div>
+  <section id="results" class="panel" hidden aria-label="Battle results">
+    <button id="closeResults" aria-label="Close results">×</button>
+    <div class="subtitle" id="clearTime"></div>
+    <h2>Guardian defeated</h2>
+    <table>
+      <thead><tr><th>Hero</th><th>Damage</th><th>Rescues</th><th>Combos</th><th>Support</th></tr></thead>
+      <tbody></tbody>
+    </table>
+    <div id="honors"></div>
+    <div id="earnings"></div>
+    <small>Personal rewards saved · Vote separately for shared loot · V to review</small>
+  </section>
   <section id="roll" class="panel" hidden>
     <div class="subtitle">Guardian loot · <span id="time"></span></div>
     <div id="drop"></div>
@@ -120,13 +133,16 @@
     <div class="panel" id="skills" hidden>
       <span><kbd>Click</kbd> <span id="basic">Bolt</span></span>
       <span><kbd>Q</kbd> <span id="burst">Burst</span></span>
+      <span><kbd>E</kbd> <span id="defend"></span></span>
       <span><kbd>Space</kbd> <span id="dodge">Dodge</span></span>
+      <span id="spirit" hidden><kbd>R</kbd> <span></span></span>
     </div>
   </footer>
   <dialog id="inventory" class="panel" aria-labelledby="bagTitle">
     <button id="closeBag" aria-label="Close inventory">×</button>
     <div class="subtitle">Adventurer</div>
     <h2 id="bagTitle"></h2>
+    <div id="wallet"></div>
     <div class="bar experience"><span></span><b></b></div>
     <div role="tablist" aria-label="Character views">
       <button role="tab" id="bagTab" aria-controls="pack" aria-selected="true">Bag</button>
@@ -162,6 +178,7 @@
         <tbody></tbody>
       </table>
       <small id="statsHint"></small>
+      <div id="setBonuses"></div>
     </section>
     <small id="equipHint"></small>
   </dialog>
@@ -175,14 +192,23 @@
   <dialog id="lesson" class="panel">
     <div class="subtitle">Whisperwood · Safe trail</div>
     <h2>Mossprout</h2>
+    <div id="difficulty">
+      <button data-mode="Normal">Normal · Public</button>
+      <button data-mode="Hard">Hard · Lv. 5</button>
+      <button data-mode="Nightmare">Nightmare · Lv. 10</button>
+    </div>
+    <small>Gather on the trail. Solo players or party leaders choose for everyone. Hard and Nightmare are private, with recommended levels. Nightmare allows one rescue per fox per attempt.</small>
+    <p id="arenaHint" role="status"></p>
     <p>“I’m not a vegetable! I’m the lookout. See those glowing pillars? Step north between them and the Guardian wakes up.”</p>
     <p>Aim at the glowing heart and hold left click. Magic fires from afar. With twin daggers, step inside the dashed ring and press <kbd>Q</kbd> for a three-hit flurry.</p>
     <p>Break its stance to stun it and deal double damage for three seconds. Switch styles in Bag → Equipment when safe.</p>
     <p>Press <kbd>P</kbd> to invite friends. Stand close and hold <kbd>T</kbd> for two seconds to rescue a downed ally. Moving or taking damage interrupts you.</p>
+    <p>Use <kbd>E</kbd> for a nearby barrier (magic) or Shadow Step (daggers). Dodge just before impact to recover cooldowns. Hit roots to free allies and gather in purple circles to split damage.</p>
+    <p>Party combos: follow a friend's Burst with your Q, or follow three dagger hits with a basic attack. At 100% Spirit use <kbd>R</kbd> to link your party for eight seconds.</p>
     <p>It chases whoever dealt the most damage in the last five seconds. Sidestep when its fist swings, then hit back while it recovers!</p>
     <p>Orange circles mean a giant slam! Break its stance, move clear or press <kbd>Space</kbd> just before impact.</p>
     <p>At 40% HP, the Guardian turns red. Stand in a green lane as the shockwave passes, then watch for two slams. Move again when the second mark appears!</p>
-    <button>Got it <kbd>T</kbd></button>
+    <button id="closeLesson">Got it <kbd>T</kbd></button>
   </dialog>
   <dialog id="notice" class="panel">
     <h2>Evervale</h2>

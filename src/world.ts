@@ -1,10 +1,13 @@
-import type { EncounterState, Fighter } from "./encounter.ts";
+import type { EncounterState, Fighter, Score } from "./encounter.ts";
 import type { Profile, Roll } from "./rewards.ts";
 
 export type Point = { x: number; y: number };
 export const heroes = ["Ember", "Briar"] as const;
 export type LocalHero = typeof heroes[number];
 export type Hero = string;
+export const difficulties = ["Normal", "Hard", "Nightmare"] as const;
+export type Difficulty = typeof difficulties[number];
+export const barrierRadius = 65, shareRadius = 60;
 export const playerLimit = 10;
 export const partyLimit = 4;
 export const reconnectSeconds = 20;
@@ -32,7 +35,8 @@ export type Update =
   | { type: "full"; registered: boolean }
   | { type: "roster"; characters: { name: LocalHero; level: number; weapon: Weapon; inUse: boolean }[] }
   | { type: "welcome"; name: Hero; resume?: string }
-  | { type: "state"; players: Fighter[]; encounter: EncounterState }
+  | { type: "state"; players: Fighter[]; encounter: EncounterState; online: number }
+  | { type: "victory"; scores: Score[]; ticks: number; difficulty: Difficulty; rewards: string }
   | { type: "progress"; profile: Profile; roll: Roll | null; notice: string }
   | { type: "chat"; name: Hero; text: string; channel?: "party" }
   | { type: "party"; text: string; invitation?: Hero | null }
@@ -50,7 +54,7 @@ export const reviveTicks = 2 * tickRate;
 export const reviveRange = 40;
 export const sameParty = (a: Fighter, b: Fighter) => !!a.leader && a.leader === b.leader;
 export function canRevive(a: Fighter, b: Fighter) {
-  return a.hp > 0 && b.hp === 0 && sameParty(a, b) && !a.disconnected && !b.disconnected &&
+  return a.hp > 0 && b.hp === 0 && sameParty(a, b) && a.arena === b.arena && !a.root && !b.rescueSpent && !a.disconnected && !b.disconnected &&
     inClearing(a) && inClearing(b) && distance(a, b) <= reviveRange;
 }
 export const mossprout = { x: -22, y: -250 };
@@ -90,8 +94,9 @@ export const shockwave = {
   warningTicks: 42, travelTicks: 60, speed: 6, halfWidth: 7, safeAngle: Math.PI / 9, damage: 40
 };
 export const waveRadius = (remaining: number) => (shockwave.travelTicks - remaining) * shockwave.speed;
-export function safeLane(center: Point, p: Point) {
-  const x = Math.abs(p.x - center.x), y = Math.abs(p.y - center.y);
+export function safeLane(center: Point, p: Point, diagonal = false) {
+  const dx = p.x - center.x, dy = p.y - center.y;
+  const x = Math.abs(diagonal ? dx + dy : dx), y = Math.abs(diagonal ? dx - dy : dy);
   return Math.min(x, y) <= Math.max(x, y) * Math.tan(shockwave.safeAngle);
 }
 export const river = (y: number) => Math.round(234 + 11 * Math.sin(y / 46) + 4 * Math.sin(y / 17));

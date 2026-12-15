@@ -1,5 +1,5 @@
-import { partyLimit, sameParty, type Hero, type Update } from "./world.ts";
-import type { Fighter } from "./encounter.ts";
+import { inClearing, partyLimit, sameParty, type Hero, type Update } from "./world.ts";
+import { respawn, type Fighter } from "./encounter.ts";
 
 type Notify = (name: Hero, message: Extract<Update, { type: "party" }>) => void;
 
@@ -45,10 +45,13 @@ export class Parties {
     const next = others.find(other => !other.disconnected) ?? others[0];
     const leader = p.leader === p.name ? next?.name : p.leader;
     p.leader = null;
+    if (p.arena && inClearing(p)) respawn(p);
+    p.arena = p.spirit = p.link = p.mark = p.exposed = 0;
     p.reviving = null;
     this.notify(p.name, { type: "party", text: "You left the party." });
     for (const ally of others) {
       ally.leader = others.length > 1 && leader ? leader : null;
+      if (!ally.leader) ally.spirit = ally.link = ally.mark = ally.exposed = 0;
       if (ally.reviving?.target === p.name) ally.reviving = null;
       this.notify(ally.name, { type: "party", text: `${p.name} left. ${ally.leader ? `Leader: ${ally.leader}.` : "Party ended."}` });
     }
@@ -77,6 +80,11 @@ export class Parties {
       }
       this.withdraw(p.name);
       this.invitations.delete(p.name);
+      if ((p.arena || leader.arena) && inClearing(p)) {
+        this.notify(p.name, { type: "party", invitation: null, text: "Leave the clearing before joining a private party." });
+        return;
+      }
+      p.arena = leader.arena;
       leader.leader = p.leader = leader.name;
       const members = this.members(p);
       for (const other of members) {

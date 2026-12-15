@@ -188,6 +188,40 @@ test("independent four-seat parties enforce leadership, invitation consent and p
   assert.equal(leader("Elm"), "Moss");
 });
 
+test("private Guardians isolate solo players and follow party leadership on the safe trail", { timeout: 8000 }, async t => {
+  const dir = mkdtempSync(join(tmpdir(), "evervale-"));
+  writeFileSync(join(dir, "town.json"), JSON.stringify({ Ember: checkpoint("Ember"), Briar: checkpoint("Briar") }));
+  const town = startTown(0, dir);
+  t.after(() => { town.stop(); rmSync(dir, { recursive: true }); });
+  await once(town.server, "listening");
+  const [a, b] = await Promise.all(["Ember", "Briar"].map(async name => {
+    const socket = connect(town, name);
+    await waitFor(socket, p => p.type === "welcome");
+    return socket;
+  }));
+  const choose = (socket, difficulty, reject = false) => request(socket, { type: "difficulty", difficulty },
+    p => reject ? p.type === "error" : p.encounter?.difficulty === difficulty);
+  await choose(a, "Hard");
+  const rooms = await choose(b, "Hard");
+  assert.notEqual(rooms.players[0].arena, rooms.players[1].arena);
+  const hidden = waitFor(b, p => p.players?.length === 1);
+  await request(a, { type: "move", dx: 0, dy: -1 }, p => p.encounter?.phase === "chase");
+  assert.equal((await hidden).encounter.phase, "idle");
+  assert.equal(town.encounter.state.phase, "idle");
+  assert.match((await choose(a, "Normal", true)).text, /trail/);
+  await request(a, { type: "move", dx: 0, dy: 1 }, p => p.encounter?.phase === "idle");
+  a.send(JSON.stringify({ type: "move", dx: 0, dy: 0 }));
+  await request(a, { type: "party", action: "invite", target: "Briar" }, p => p.type === "party");
+  await request(b, { type: "party", action: "accept", target: "Ember" }, p => p.type === "party");
+  assert.match((await choose(b, "Normal", true)).text, /leader/);
+  const joined = waitFor(b, p => p.encounter?.difficulty === "Nightmare");
+  await choose(a, "Nightmare");
+  const { players } = await joined;
+  assert.equal(players[0].arena, players[1].arena);
+  await request(b, { type: "party", action: "leave" }, p => p.encounter?.difficulty === "Normal");
+  assert.equal((await choose(a, "Nightmare")).players.find(p => p.name === "Ember").leader, null);
+});
+
 test("temporary disconnect preserves a party seat and position; expiry and normal close free it", { timeout: 8000 }, async t => {
   const dir = mkdtempSync(join(tmpdir(), "evervale-"));
   const town = startTown(0, dir);
@@ -463,6 +497,7 @@ test("a shared victory pays once, Need wins, and the winner's equipped bonus sur
   await once(town.server, "listening");
   const team = [connect(town, "Ember"), connect(town, "Briar")];
   const payouts = team.map(socket => waitFor(socket, p => p.type === "progress" && p.roll));
+  const report = waitFor(team[0], p => p.type === "victory");
   const entered = waitFor(team[0], p => p.type === "state" && p.players.length === 2 && p.players.every(inClearing));
   for (const socket of team) {
     let name;
@@ -485,11 +520,14 @@ test("a shared victory pays once, Need wins, and the winner's equipped bonus sur
   assert.equal(a.profile.xp, 50);
   assert.equal(b.profile.xp, 50);
   assert.deepEqual(a.roll, b.roll);
+  const victory = await report;
+  assert.ok(victory.ticks > 0 && victory.scores.length === 2);
+  assert.match(victory.rewards, /120 gold/);
   const id = a.roll.item.id;
-  const won = waitFor(team[0], p => p.profile?.bag.length === 1);
+  const won = waitFor(team[0], p => p.profile?.bag.some(item => item.id === id));
   team[0].send(JSON.stringify({ type: "vote", choice: "Need", id }));
   team[1].send(JSON.stringify({ type: "vote", choice: "Greed", id }));
-  assert.equal((await won).profile.bag[0].id, id);
+  assert.equal((await won).profile.bag.at(-1).id, id);
   const equipped = waitFor(team[0], p => p.profile?.equipped[a.roll.item.slot] === id);
   team[0].send(JSON.stringify({ type: "equip", id }));
   const { profile } = await equipped;

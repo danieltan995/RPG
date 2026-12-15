@@ -1,4 +1,5 @@
-import { choices, describe, levelCap, levelHP, nextLevel, slots, stats, type Item, type Profile, type Roll } from "./rewards.ts";
+import { choices, describe, enhanced, enhanceCost, levelCap, levelHP, nextLevel, rankLimit, salvageValue,
+  setCounts, sets, skillDamage, slots, stats, type Item, type Profile, type Roll } from "./rewards.ts";
 import { heroSprite, itemIcon } from "./art.ts";
 import { attackBonus, weapons, type Hero } from "./world.ts";
 
@@ -38,8 +39,8 @@ function itemRow(item: Item) {
 function showEquipment(profile: Profile, gearButton: (item: Item) => HTMLButtonElement) {
   for (const button of weaponButtons) button.setAttribute("aria-pressed", String(button.id === profile.weapon));
   document.getElementById("weaponHint")!.textContent = profile.weapon === "daggers"
-    ? "Close range · Hold to slash inside the ring · Q: 3-hit flurry"
-    : "Long range · Hold to fire bolts · Q: stance-breaking burst";
+    ? "Close range · Q: Flurry · E: Shadow Step behind the Guardian and empower your next attack"
+    : "Long range · Q: Burst · E: Arcane Barrier halves nearby damage for 4s";
   const loadout = document.getElementById("loadout")!;
   const model = document.getElementById("model")!;
   model.classList.toggle("daggers", profile.weapon === "daggers");
@@ -71,7 +72,7 @@ function showStats(profile: Profile) {
   const { maxHP, power, stance } = stats(profile);
   const baseHP = levelHP(profile.level);
   const { bolt, burst, hits } = weapons[profile.weapon];
-  const damageBonus = attackBonus(profile.weapon, power);
+  const counts = setCounts(profile);
   const stanceBonus = attackBonus(profile.weapon, stance);
   function row(label: string, base: number, bonus: number) {
     const tr = document.createElement("tr");
@@ -86,14 +87,30 @@ function showStats(profile: Profile) {
   }
   inventory.querySelector("#stats tbody")!.replaceChildren(
     row("Max HP", baseHP, maxHP - baseHP),
-    row(`${bolt.name} damage`, bolt.damage, damageBonus),
-    row(`${burst.name} damage`, burst.damage * hits, damageBonus * hits),
+    row(`${bolt.name} damage`, bolt.damage, skillDamage(profile.weapon, "bolt", power, counts) - bolt.damage),
+    row(`${burst.name} damage`, burst.damage * hits, (skillDamage(profile.weapon, "burst", power, counts) - burst.damage) * hits),
     row(`${bolt.name} stance damage`, bolt.stance, stanceBonus),
     row(`${burst.name} stance damage`, burst.stance * hits, stanceBonus * hits)
   );
   document.getElementById("statsHint")!.textContent = profile.weapon === "daggers"
     ? "Flurry totals all 3 hits. Each strike gains half your gear power and stance bonuses, rounded up."
     : "Base includes your level bonus. Stagger doubles spell damage.";
+  const effects = {
+    Guardian: ["+30 HP", "10% damage reduction", "2s shield on perfect dodge"],
+    Whisperwood: ["+10% Q damage", "15% shorter Q cooldown", "Burst explodes for +50% damage"],
+    Shadowleaf: ["+5% speed", "10% critical chance", "Perfect dodge empowers 3 attacks"]
+  };
+  document.getElementById("setBonuses")!.replaceChildren(...sets.map(set => {
+    const line = document.createElement("div");
+    line.append(`${set} (${counts[set]})`);
+    effects[set].forEach((effect, i) => {
+      const required = (i + 1) * 2;
+      const note = document.createElement(counts[set] >= required ? "b" : "span");
+      note.textContent = ` · ${required}: ${effect}`;
+      line.append(note);
+    });
+    return line;
+  }));
 }
 
 export function setupBag(send: (message: object) => void, stop: () => void) {
@@ -145,7 +162,22 @@ export function setupBag(send: (message: object) => void, stop: () => void) {
     button.setAttribute("aria-pressed", "true");
     const row = itemRow(item);
     row.append(gearButton(item));
-    details.replaceChildren(row);
+    const forge = document.createElement("div");
+    forge.id = "forge";
+    const enhance = document.createElement("button");
+    enhance.textContent = item.rank >= rankLimit ? "Max +5" : `Enhance +${item.rank + 1} · ${enhanceCost(item)} essence`;
+    enhance.disabled = combat || item.rank >= rankLimit || current.essence < enhanceCost(item);
+    enhance.onclick = () => send({ type: "enhance", id: item.id });
+    const salvage = document.createElement("button");
+    salvage.textContent = `Salvage · +${salvageValue[item.rarity]} essence`;
+    salvage.disabled = combat || current.equipped[item.slot] === item.id;
+    salvage.onclick = () => {
+      if (confirm(`Permanently dismantle ${item.rarity} ${item.name} +${item.rank} for ${salvageValue[item.rarity]} essence?`)) {
+        send({ type: "salvage", id: item.id });
+      }
+    };
+    forge.append(enhance, salvage);
+    details.replaceChildren(row, forge);
   }
 
   function showPage(index: number) {
@@ -172,7 +204,7 @@ export function setupBag(send: (message: object) => void, stop: () => void) {
       button.setAttribute("aria-label", button.title);
       button.setAttribute("aria-pressed", "false");
       const bonus = document.createElement("span");
-      bonus.textContent = `+${item.power || item.health || item.stance}`;
+      bonus.textContent = `+${enhanced(item, item.power || item.health || item.stance)}`;
       button.append(itemIcon(item), bonus);
       button.onclick = () => select(item, button);
       items.append(button);
@@ -215,6 +247,7 @@ export function setupBag(send: (message: object) => void, stop: () => void) {
     bag.disabled = false;
     document.getElementById("level")!.textContent = `Lv. ${level}`;
     document.getElementById("bagTitle")!.textContent = `${hero} · Level ${level}`;
+    document.getElementById("wallet")!.textContent = `${profile.gold} gold · ${profile.essence} Guardian Essence${profile.halo ? " · Firefly Halo" : ""}${profile.crown ? " · Eclipse Crown" : ""}`;
     for (const fill of document.querySelectorAll<HTMLElement>(".experience span")) {
       fill.style.width = level === levelCap ? "100%" : `${100 * xp / max}%`;
       fill.nextElementSibling!.textContent = level === levelCap ? "Max level" : `${xp} / ${max} XP`;
@@ -243,7 +276,10 @@ export function setupBag(send: (message: object) => void, stop: () => void) {
       combat = active;
       if (active) inventory.close();
       for (const button of weaponButtons) button.disabled = active;
-      for (const button of inventory.querySelectorAll<HTMLButtonElement>("#details button, .slot button")) button.disabled = active;
+      if (current) {
+        showEquipment(current, gearButton);
+        showPage(page);
+      }
       document.getElementById("equipHint")!.textContent = active ? "Leave combat to change gear." : "";
     }
   };

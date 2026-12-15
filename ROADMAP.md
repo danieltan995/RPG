@@ -24,10 +24,18 @@ See [design record](DESIGN.md) for the intended game. This is a staged plan; the
 
 ### Guardian balance playtest (develop)
 
-- Target 75–100 seconds for active mixed groups of 2–10. Keep solo HP at 240, reduce multiplayer HP to 3,600 per player and expose the core progressively during prolonged group Rage fights.
+- Target 75–100 seconds for active mixed groups of 2–10 on Normal. Keep solo HP at 240, tune multiplayer HP to 4,050 per player with combos and expose the core progressively during prolonged group Rage fights.
 - At 40% HP, replace Quick Slam and Giant Root Slam with Double Slam and an expanding shockwave. Show the new phase, each swing's target, safe lanes and the damage bonus. Preserve stance interrupts, revives and public rewards.
 
-**Next proposal: v0.3.0 · Into the Wilderness** — ordinary creatures, expanded maps, gold and consumables.
+### Cooperative combat and rewards (develop)
+
+- **v0.2.1:** Party combos, Arcane Barrier, Shadow Step, Perfect Dodge and distinct exploration/combat cursors.
+- **v0.2.2:** Personal currency and gear chances alongside shared rolls, results and teamwork honors.
+- **v0.2.3:** Root Prison, shared damage, support credit and Spirit Link.
+- **v0.2.4:** Guardian, Whisperwood and Shadowleaf sets, enhancement and salvage.
+- **v0.2.5:** Public Normal and private Hard/Nightmare, Eclipse, limited Nightmare rescues and the Eclipse Crown.
+
+**Next proposal: v0.3.0 · Into the Wilderness** — ordinary creatures, expanded maps, gold spending and consumables.
 
 ### Every new weapon: animation checklist
 

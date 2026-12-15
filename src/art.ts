@@ -1,4 +1,4 @@
-import { bridgeY, clearing, cloaks, gates, guardianCore, guardianAttacks, meleeRange, mossprout, props, river, shockwave, waveRadius, type Cloak, type Point, type Prop, type Region, type Weapon } from "./world.ts";
+import { barrierRadius, bridgeY, clearing, cloaks, gates, guardianCore, guardianAttacks, meleeRange, mossprout, props, river, shareRadius, shockwave, waveRadius, type Cloak, type Point, type Prop, type Region, type Weapon } from "./world.ts";
 import type { EncounterState, Fighter } from "./encounter.ts";
 import type { Item, Profile } from "./rewards.ts";
 
@@ -487,10 +487,10 @@ function golem(s: EncounterState, time: number, obscuring: boolean) {
   pen.translate(80, 112);
   const resting = s.phase === "idle" || s.phase === "rest" || s.phase === "stagger";
   const charging = s.phase === "warning" || s.phase === "windup";
-  const swing = s.attack === "strike" ? s.targets[0] : undefined;
+  const swing = s.attack === "strike" && (s.phase === "swing" || s.phase === "impact") ? s.targets[0] : undefined;
   const stride = s.phase === "chase" ? Math.sin(time / 70) : 0;
   const glow = s.phase === "stagger" ? "#ffe87b" : s.rage ? "#ff382e" : charging ? "#ff6231" : swing ? "#ffb231" : "#78ffe2";
-  const stone = s.hit ? "#ffe7c0" : s.rage ? "#b04e43" : "#678687";
+  const stone = s.hit ? "#ffe7c0" : s.eclipse ? "#75429c" : s.rage ? "#b04e43" : "#678687";
   oval(0, 0, 42, 9, "#17383f66");
   for (const side of [-1, 1]) {
     const lift = Math.max(0, side * stride * 7);
@@ -571,6 +571,7 @@ function drawWave(ctx: CanvasRenderingContext2D, s: EncounterState) {
   ctx.rect(-clearing.width, clearing.north, 2 * clearing.width, clearing.entrance - clearing.north);
   ctx.clip();
   ctx.translate(x, y);
+  if (s.eclipse) ctx.rotate(Math.PI / 4);
   for (let i = 0; i < 4; i++) {
     ctx.rotate(Math.PI / 2);
     ctx.beginPath();
@@ -624,6 +625,31 @@ export function creatures(ctx: CanvasRenderingContext2D, s: EncounterState, time
     ctx.restore();
   }
   for (const t of s.targets) {
+    if (s.phase === "prison") continue;
+    if (s.phase === "share") {
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(t.x, t.y, shareRadius, 0, Math.PI * 2);
+      ctx.fillStyle = "#a23bff88";
+      ctx.fill();
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = "#eccaff";
+      ctx.stroke();
+      for (let i = 0; i < 4; i++) {
+        ctx.save();
+        ctx.translate(t.x, t.y);
+        ctx.rotate(i * Math.PI / 2);
+        ctx.translate(0, -45 + Math.sin(time / 160) * 5);
+        ctx.beginPath();
+        ctx.moveTo(-6, -4);
+        ctx.lineTo(0, 3);
+        ctx.lineTo(6, -4);
+        ctx.stroke();
+        ctx.restore();
+      }
+      ctx.restore();
+      continue;
+    }
     if (s.attack === "strike") {
       if (s.combo && !impact) {
         ctx.save();
@@ -673,6 +699,13 @@ export function creatures(ctx: CanvasRenderingContext2D, s: EncounterState, time
 export function bolts(ctx: CanvasRenderingContext2D, s: EncounterState) {
   pen = ctx;
   const core = guardianCore(s.guardian);
+  if (s.explosion) {
+    const radius = (13 - s.explosion) * 4;
+    for (let i = 0; i < 20; i++) {
+      const a = i * Math.PI / 10;
+      rect(core.x + radius * Math.cos(a), core.y + radius * Math.sin(a), 4, 4, i % 2 ? "#ffc25e" : "#fff6ae");
+    }
+  }
   for (const b of s.bolts) {
     const r = b.strong ? 7 : 4;
     for (let i = 4; i >= 0; i--) {
@@ -889,7 +922,29 @@ function castMagic(cast: NonNullable<Fighter["casting"]>, sleeve: string) {
   }
 }
 
-export function person(ctx: CanvasRenderingContext2D, x: number, y: number, who: Cloak | "Maribel", time: number, moving: boolean, face: Point, weapon?: Weapon, stabs: Stab[] = [], casting: Fighter["casting"] = null) {
+export function aura(ctx: CanvasRenderingContext2D, pos: Point, p: Fighter, time: number, face: Point) {
+  ctx.save();
+  if (p.barrier) {
+    ctx.beginPath();
+    ctx.arc(pos.x, pos.y, barrierRadius, 0, Math.PI * 2);
+    ctx.fillStyle = "#37c9ff30";
+    ctx.strokeStyle = "#91efff";
+    ctx.lineWidth = 2;
+    ctx.fill();
+    ctx.stroke();
+  }
+  if (p.shadow || (p.perfect && p.dodge)) {
+    const from = p.shadow ?? { x: pos.x - 28 * p.dash.x, y: pos.y - 28 * p.dash.y };
+    for (let i = 1; i <= 3; i++) {
+      ctx.globalAlpha = (4 - i) * .18;
+      person(ctx, pos.x + (from.x - pos.x) * i / 3, pos.y + (from.y - pos.y) * i / 3,
+        p.shadow ? "Violet" : "Gold", time, true, face, p.weapon);
+    }
+  }
+  ctx.restore();
+}
+
+export function person(ctx: CanvasRenderingContext2D, x: number, y: number, who: Cloak | "Maribel", time: number, moving: boolean, face: Point, weapon?: Weapon, stabs: Stab[] = [], casting: Fighter["casting"] = null, actor?: Fighter) {
   pen = ctx;
   ctx.save();
   ctx.translate(Math.round(x), Math.round(y));
@@ -903,6 +958,7 @@ export function person(ctx: CanvasRenderingContext2D, x: number, y: number, who:
   const facing = (action?.dx ?? face.x) < 0 ? -1 : 1;
   ctx.scale(facing, 1);
   const npc = who === "Maribel";
+  if (actor?.shadow) ctx.rotate(-actor.shadow.ticks * .06);
   const dark = npc ? "#85364a" : cloaks[who].dark;
   const light = npc ? "#e26b52" : cloaks[who].light;
   if (!npc) {
@@ -944,6 +1000,25 @@ export function person(ctx: CanvasRenderingContext2D, x: number, y: number, who:
     rect(-1, -42, 2, 2, ink);
   } else {
     ctx.drawImage(back ? rear.canvas : front.canvas, -11 + (face.x ? 2 : 0), -32, 23, 19);
+    if (actor?.crown) {
+      rect(-6, -34, 13, 3, "#853fd6");
+      for (const x of [-6, -1, 4]) rect(x, -37, 3, 4, "#c6a0ff");
+      rect(0, -36, 1, 3, "#fff7ac");
+    }
+    if (actor?.halo || actor?.link || actor?.perfect) {
+      for (let i = 0; i < 7; i++) {
+        const angle = time / 350 + i * Math.PI * 2 / 7;
+        rect(10 * Math.cos(angle), -35 + 3 * Math.sin(angle), 2, 2, actor.link ? "#78ffdf" : "#ffde73");
+      }
+    }
+    if (actor?.root) {
+      for (let i = -2; i <= 2; i++) {
+        const h = 11 + Math.abs(i) * 5;
+        rect(i * 6 - 2, -h, 5, h + 2, "#572c2a");
+        rect(i * 6 - 1, -h, 2, h, "#cf7c42");
+        rect(i * 6, -h - 3, 4, 4, "#cbff7c");
+      }
+    }
     // Unmirror the arms so aiming left never reverses the attack sequence.
     ctx.scale(facing, 1);
     if (casting) castMagic(casting, light);

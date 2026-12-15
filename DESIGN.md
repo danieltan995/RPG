@@ -26,6 +26,8 @@ This document records the direction from brainstorming sessions 1–14, **not a 
 
 ## 4. Equipment, loot and risk
 
+The v0.2.5 playtest rewards cooperation without requiring a particular party composition. Same-style and mixed-style pairs can both trigger combos. Public Normal welcomes solo players and multiple parties; Hard and Nightmare isolate each party or solo attempt. Each encounter has its own shared roll. Contributors also receive personal currency and a separate equipment chance, including players who protect, heal or free others without landing the final hit. See [combat and rewards](./README.md#xp-and-guardian-loot) for current tuning.
+
 - Common, Rare, Epic and Legendary. Roll both bonus types and values. A legendary signature changes play, e.g. a bow that summons an echoing spectral fox. Rare drops stay random without pity counters.
 - Shared Need / Greed / Pass. Trust participants to decide, not their active gear. Highest roll in the highest participating category wins. One shared world-boss equipment pool for all meaningful contributors, including support. Visible rolls. Personal boss eggs are a separate exception.
 - Trade until first equipped, then bind. Crafted gear is reliable up through high-quality Epic, below the best boss drops. Allow upgrades and repairs without transferring bound gear.

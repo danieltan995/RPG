@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { newProfile, readProgress, reward, settle, stats } from "../dist/rewards.js";
+import { craft, newProfile, readProgress, reward, rolls as openRolls, setCounts, settle, stats } from "../dist/rewards.js";
 import { Encounter, fighter } from "../dist/encounter.js";
 
 function start() {
@@ -29,7 +29,7 @@ test("every Guardian drop gains a strictly larger bonus at each rarity, includin
     let previous = 0;
     const rarities = [];
     for (const chance of [.1, .6, .9, .99]) {
-      rolls.push(chance, (index + .5) / 9);
+      rolls.push(chance, (index + .5) / 9, .5, .5, .5);
       reward(progress, new Set(["Ember"]), 0);
       const item = progress.profiles.Ember.bag.at(-1);
       names.add(item.name);
@@ -63,10 +63,13 @@ test("different gear slots stack but a replaced item no longer contributes", () 
     p.bag.push({ id, slot, name: slot, rarity: "Common", power: 0, health, stance: 0 });
     p.equipped[slot] = id;
   }
-  assert.equal(stats(readProgress(JSON.stringify(progress)).profiles.Ember).maxHP, 132);
+  const restored = readProgress(JSON.stringify(progress)).profiles.Ember;
+  assert.equal(setCounts(restored).Guardian, 3);
+  assert.equal(stats(restored).maxHP, 132 + 30);
 });
 
-test("only the solo contributor gets both drops and levels on the second win", () => {
+test("only the solo contributor gets both drops and levels on the second win", t => {
+  t.mock.method(Math, "random", () => .5);
   const progress = start();
   const alone = new Set(["Briar"]);
   reward(progress, alone, 0);
@@ -81,7 +84,8 @@ test("only the solo contributor gets both drops and levels on the second win", (
   assert.deepEqual(progress.profiles.Ember, newProfile("Ember"));
 });
 
-test("ties reroll, a timed out pair gets one random winner, and a settled roll cannot pay twice", () => {
+test("ties reroll, a timed out pair gets one random winner, and a settled roll cannot pay twice", t => {
+  t.mock.method(Math, "random", () => .5);
   const progress = start();
   for (const votes of [{ Ember: "Need", Briar: "Need" }, { Ember: "Pass" }]) {
     reward(progress, new Set(["Briar", "Ember"]), 100);
@@ -96,7 +100,8 @@ test("ties reroll, a timed out pair gets one random winner, and a settled roll c
   assert.equal(progress.profiles.Ember.bag.length, 0);
 });
 
-test("a persisted group roll pays XP to contributors only and awards exactly one drop among tied Need voters", () => {
+test("a persisted group roll pays XP to contributors only and awards exactly one drop among tied Need voters", t => {
+  t.mock.method(Math, "random", () => .5);
   const names = Array.from({ length: 10 }, (_, i) => `Fox ${i}`);
   const progress = { profiles: Object.fromEntries(names.map(name => [name, newProfile(name)])), roll: null };
   reward(progress, new Set(names.slice(1)), 100);
@@ -108,6 +113,52 @@ test("a persisted group roll pays XP to contributors only and awards exactly one
   const rolls = [75, 75, 12, 60, 65];
   assert.match(settle(saved, 200, () => rolls.shift()), /Fox 4 won/);
   assert.deepEqual(Object.values(saved.profiles).flatMap(p => p.bag), [saved.profiles["Fox 4"].bag[0]]);
+});
+
+test("personal loot, halo and currencies persist independently of concurrent private rolls", t => {
+  t.mock.method(Math, "random", () => .01);
+  const progress = start();
+  progress.profiles.Fern = newProfile("Fern");
+  progress.profiles.Moss = newProfile("Moss");
+  reward(progress, new Set(["Ember", "Briar"]), 0);
+  reward(progress, new Set(["Fern", "Moss"]), 250, "Nightmare");
+  const saved = readProgress(JSON.stringify({ ...progress, version: 2 }), {});
+  const [normal, nightmare] = openRolls(saved);
+  assert.equal(saved.profiles.Ember.gold, 120);
+  assert.equal(saved.profiles.Fern.essence, 15);
+  assert.ok(saved.profiles.Fern.halo);
+  assert.equal(saved.profiles.Ember.crown, false);
+  assert.equal(saved.profiles.Fern.crown, true);
+  assert.equal(saved.profiles.Fern.bag[0].rarity, "Epic");
+  nightmare.votes = { Fern: "Need", Moss: "Pass" };
+  settle(saved, 300, () => 95, nightmare);
+  assert.equal(saved.profiles.Fern.bag.length, 2);
+  assert.equal(saved.roll, normal);
+  assert.equal(settle(saved, 400, () => 95, nightmare), undefined);
+  normal.votes = { Ember: "Pass", Briar: "Greed" };
+  settle(saved, 500);
+  assert.equal(saved.profiles.Briar.bag.length, 2);
+  assert.equal(saved.profiles.Ember.bag.length, 1);
+});
+
+test("enhancement spends essence once per rank; equipped or already salvaged items cannot be dismantled", () => {
+  const p = newProfile("Ember");
+  const item = { id: "oak", name: "Oakheart Charm", slot: "charm", rarity: "Legendary",
+    set: "Guardian", rank: 0, power: 0, stance: 0, health: 80 };
+  p.bag.push(item);
+  p.equipped.charm = item.id;
+  assert.match(craft(p, item, "enhance"), /Not enough/);
+  p.essence = 75;
+  for (let i = 0; i < 5; i++) assert.equal(craft(p, item, "enhance"), undefined);
+  assert.equal(stats(p).maxHP, 200);
+  assert.equal(p.essence, 0);
+  assert.match(craft(p, item, "enhance"), /maximum/);
+  assert.match(craft(p, item, "salvage"), /Unequip/);
+  delete p.equipped.charm;
+  craft(p, item, "salvage");
+  assert.match(craft(p, item, "salvage"), /not found/);
+  assert.equal(p.essence, 20);
+  assert.equal(p.bag.length, 0);
 });
 
 test("power and stance bonuses affect real hits and are retained on knockout", () => {

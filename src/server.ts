@@ -4,10 +4,10 @@ import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { WebSocketServer, WebSocket } from "ws";
 import { openAccounts } from "./accounts.ts";
-import { canRevive, heroes, spawn, gates, checkpoint, inClearing, playerLimit, reconnectSeconds, sameParty, tickRate, walkable, type Hero, type Position, type Update } from "./world.ts";
+import { canRevive, difficulties, heroes, spawn, gates, checkpoint, inClearing, playerLimit, reconnectSeconds, sameParty, tickRate, walkable, type Difficulty, type Hero, type Position, type Update } from "./world.ts";
 import { Encounter, fighter, respawn, type Fighter } from "./encounter.ts";
 import { Parties } from "./party.ts";
-import { choices, newProfile, readProgress, reward, settle, stats, type LegacyNames, type Progress } from "./rewards.ts";
+import { choices, craft, newProfile, readProgress, reward, rolls, salvageValue, setCounts, settle, stats, type LegacyNames, type Progress } from "./rewards.ts";
 
 const assets = new Map<string, readonly [string, string]>([
   ["/", ["public/index.html", "text/html"]],
@@ -67,6 +67,29 @@ export function startTown(port: number, root: string, mode: TownMode = "local") 
     for (const [socket, p] of players) if (p.name === name) send(socket, message);
   });
   const encounter = new Encounter();
+  const arenas = new Map([[0, encounter]]);
+  let nextArena = 1;
+  function refresh(p: Fighter) {
+    const profile = progress.profiles[p.name]!;
+    p.stats = stats(profile);
+    p.sets = setCounts(profile);
+    p.halo = profile.halo;
+    p.crown = profile.crown;
+    p.level = profile.level;
+    p.hp = p.stats.maxHP;
+  }
+  function chooseArena(p: Fighter, difficulty: Difficulty) {
+    if (p.leader && p.name !== p.leader) return "Only the party leader can choose difficulty.";
+    const team = [...world.values()].filter(a => a === p || sameParty(p, a));
+    if (team.some(a => a.disconnected || a.map !== "forest" || inClearing(a))) return "Gather everyone on the safe forest trail first.";
+    if (arenas.get(p.arena)?.state.difficulty === difficulty && team.every(a => a.arena === p.arena)) return;
+    const room = difficulty === "Normal" ? 0 : nextArena++;
+    if (room) arenas.set(room, new Encounter(difficulty));
+    for (const a of team) {
+      a.arena = room;
+      a.dx = a.dy = 0;
+    }
+  }
   let saveFailed = false;
   const server = createServer((request, response) => {
     const path = request.url ?? "";
@@ -91,7 +114,12 @@ export function startTown(port: number, root: string, mode: TownMode = "local") 
     for (const socket of players.keys()) socket.send(payload);
   }
   function publish() {
-    broadcast({ type: "state", players: Array.from(world.values()), encounter: encounter.state });
+    const actors = [...world.values()];
+    for (const [id, fight] of arenas) {
+      const visible = actors.filter(a => a.arena === id || !inClearing(a));
+      const payload = JSON.stringify({ type: "state", players: visible, online: players.size, encounter: fight.state } satisfies Update);
+      for (const [socket, actor] of players) if (actor.arena === id) socket.send(payload);
+    }
   }
   function publishRoster() {
     if (accounts) return;
@@ -125,7 +153,7 @@ export function startTown(port: number, root: string, mode: TownMode = "local") 
     }
   }
   function sendProgress(socket: WebSocket, name: Hero, notice = "") {
-    const roll = progress.roll?.eligible.includes(name) ? progress.roll : null;
+    const roll = rolls(progress).find(r => r.eligible.includes(name)) ?? null;
     send(socket, { type: "progress", profile: progress.profiles[name]!, roll, notice });
   }
   function updateProgress(notices: Partial<Record<Hero, string>> = {}) {
@@ -136,11 +164,14 @@ export function startTown(port: number, root: string, mode: TownMode = "local") 
     }
   }
   function finishRoll() {
-    const eligible = progress.roll?.eligible;
-    const result = settle(progress, Date.now());
-    if (!result || !eligible) return false;
-    updateProgress(Object.fromEntries(eligible.map(name => [name, result])));
-    return true;
+    let changed = false;
+    for (const roll of rolls(progress)) {
+      const result = settle(progress, Date.now(), undefined, roll);
+      if (!result) continue;
+      updateProgress(Object.fromEntries(roll.eligible.map(name => [name, result])));
+      changed = true;
+    }
+    return changed;
   }
 
   sockets.on("connection", socket => {
@@ -152,6 +183,7 @@ export function startTown(port: number, root: string, mode: TownMode = "local") 
     let resume: string | undefined;
     function welcome(actor: Fighter, retry: boolean) {
       const { name } = actor;
+      if (!actor.disconnected) refresh(actor);
       actor.disconnected = false;
       players.set(socket, actor);
       world.set(name, actor);
@@ -228,7 +260,12 @@ export function startTown(port: number, root: string, mode: TownMode = "local") 
       }
       const { name } = actor;
       const profile = progress.profiles[name]!;
-      if (message?.type === "party") {
+      const fight = arenas.get(actor.arena)!;
+      if (message?.type === "difficulty" && difficulties.includes(message.difficulty)) {
+        const error = chooseArena(actor, message.difficulty);
+        if (error) send(socket, { type: "error", text: error });
+        else publish();
+      } else if (message?.type === "party") {
         const error = parties.act(actor, message.action, message.target);
         if (error) send(socket, { type: "error", text: error });
         else publish();
@@ -253,19 +290,20 @@ export function startTown(port: number, root: string, mode: TownMode = "local") 
         actor.dy = message.dy;
         if (actor.dx || actor.dy) actor.reviving = null;
         publish();
-      } else if (message?.type === "cast" && ["bolt", "burst", "dodge"].includes(message.skill)
+      } else if (message?.type === "cast" && ["bolt", "burst", "dodge", "defend", "link"].includes(message.skill)
           && Number.isFinite(message.x) && Number.isFinite(message.y)) {
-        encounter.cast(actor, message.skill, message);
+        fight.cast(actor, message.skill, message);
       } else if (message?.type === "vote" && choices.includes(message.choice)) {
-        const roll = progress.roll;
+        const roll = rolls(progress).find(r => r.item.id === message.id);
         if (!roll || !roll.eligible.includes(name) || roll.item.id !== message.id || Object.hasOwn(roll.votes, name) || Date.now() >= roll.expires) {
           send(socket, { type: "error", text: "That roll is closed or you already voted." });
           return;
         }
         roll.votes[name] = message.choice;
         if (!finishRoll()) updateProgress();
-      } else if (message?.type === "equip" || message?.type === "unequip" || message?.type === "weapon") {
-        if (inClearing(actor) && encounter.state.phase !== "rest") {
+      } else if (message?.type === "equip" || message?.type === "unequip" || message?.type === "weapon" ||
+          message?.type === "enhance" || message?.type === "salvage") {
+        if (inClearing(actor) && fight.state.phase !== "rest") {
           send(socket, { type: "error", text: "Equip outside combat." });
           return;
         }
@@ -284,16 +322,26 @@ export function startTown(port: number, root: string, mode: TownMode = "local") 
             send(socket, { type: "error", text: "Item not found in your bag." });
             return;
           }
-          const remove = message.type === "unequip";
-          if (remove && profile.equipped[item.slot] !== item.id) {
-            send(socket, { type: "error", text: "That item is not equipped." });
-            return;
+          let notice: string;
+          if (message.type === "enhance" || message.type === "salvage") {
+            const error = craft(profile, item, message.type);
+            if (error) {
+              send(socket, { type: "error", text: error });
+              return;
+            }
+            notice = message.type === "enhance" ? `${item.name} +${item.rank}` : `Salvaged ${item.name} · +${salvageValue[item.rarity]} essence`;
+          } else {
+            const remove = message.type === "unequip";
+            if (remove && profile.equipped[item.slot] !== item.id) {
+              send(socket, { type: "error", text: "That item is not equipped." });
+              return;
+            }
+            if (remove) delete profile.equipped[item.slot];
+            else profile.equipped[item.slot] = item.id;
+            notice = `${remove ? "Unequipped" : "Equipped"} ${item.name}`;
           }
-          if (remove) delete profile.equipped[item.slot];
-          else profile.equipped[item.slot] = item.id;
-          actor.stats = stats(profile);
-          actor.hp = actor.stats.maxHP;
-          updateProgress({ [name]: `${remove ? "Unequipped" : "Equipped"} ${item.name}` });
+          refresh(actor);
+          updateProgress({ [name]: notice });
         }
         publish();
       } else if (message?.type === "chat" && typeof message.text === "string"
@@ -340,20 +388,40 @@ export function startTown(port: number, root: string, mode: TownMode = "local") 
 
   function tick() {
     if (progress.roll) finishRoll();
-    const alive = encounter.state.hp > 0;
-    if (!encounter.tick(Array.from(world.values()))) return;
-    if (encounter.hits.length) broadcast({ type: "damage", hits: encounter.hits });
-    if (alive && encounter.state.hp === 0) {
-      const notices = reward(progress, encounter.contributors, Date.now());
-      for (const p of world.values()) {
-        if (!encounter.contributors.has(p.name)) continue;
-        p.level = progress.profiles[p.name]!.level;
-        p.stats = stats(progress.profiles[p.name]!);
-        p.hp = p.stats.maxHP;
+    let changed = false;
+    for (const [id, fight] of arenas) {
+      const team = [...world.values()].filter(p => p.arena === id);
+      if (id && !team.length) {
+        arenas.delete(id);
+        continue;
       }
-      updateProgress(notices);
-      publishRoster();
+      const alive = fight.state.hp > 0;
+      if (!fight.tick(team)) continue;
+      changed = true;
+      if (fight.hits.length) {
+        for (const [socket, p] of players) if (p.arena === id && inClearing(p)) send(socket, { type: "damage", hits: fight.hits });
+      }
+      if (alive && fight.state.hp === 0) {
+        const difficulty = fight.state.difficulty;
+        const notices = reward(progress, fight.contributors, Date.now(), difficulty);
+        for (const name of fight.contributors) {
+          const p = world.get(name);
+          if (!p) continue;
+          const hp = p.hp;
+          refresh(p);
+          if (p.arena !== id && inClearing(p)) p.hp = hp;
+        }
+        updateProgress(notices);
+        publishRoster();
+        const scores = [...fight.scores.values()].sort((a, b) => b.damage - a.damage);
+        for (const [socket, p] of players) {
+          if (p.arena === id && (inClearing(p) || fight.contributors.has(p.name))) {
+            send(socket, { type: "victory", difficulty, scores, ticks: fight.elapsed, rewards: notices[p.name] ?? "No contribution this time." });
+          }
+        }
+      }
     }
+    if (!changed) return;
     for (const actor of world.values()) {
       // Never reload an unattended character into an active boss fight.
       const { x, y, map } = inClearing(actor) ? checkpoint(actor.name) : actor;

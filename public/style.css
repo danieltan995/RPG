@@ -122,7 +122,23 @@ svg, #chat b { color: var(--gold); }
 }
 #clue { margin-top: 4px; }
 #trail { color: #b6f2aa; font-size: 13px; margin-top: 5px; }
-#village.fighting { cursor: crosshair; }
+#village {
+  cursor: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='32' height='32'>\
+    <path d='M2 2 27 14 17 17 14 27Z' fill='%23ffcc59' stroke='%23111b29' stroke-width='3' stroke-linejoin='round'/>\
+    <path d='M5 5 20 13 13 13Z' fill='%23fffbe2'/>\
+    <path d='M11 10 15 14 12 17 8 13Z' fill='%2356f7ff' stroke='%23111b29'/>\
+  </svg>") 2 2, default;
+}
+#village.fighting {
+  cursor: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='41' height='41'>\
+    <g transform='translate(20 20)' fill='none' stroke='%23111b29'>\
+      <circle r='12' stroke-width='6'/>\
+      <circle r='12' stroke='%2366ffff' stroke-width='2'/>\
+      <path d='M0-19 4-14 0-7-4-14Z M19 0 14 4 7 0 14-4Z M0 19-4 14 0 7 4 14Z M-19 0-14-4-7 0-14 4Z' fill='%23ffdb54' stroke-width='2' stroke-linejoin='round'/>\
+      <circle r='2.5' fill='white' stroke-width='2'/>\
+    </g>\
+  </svg>") 20 20, crosshair;
+}
 #health { margin-top: 3px; font-weight: bold; color: #ffbdae; }
 #boss { width: min(330px, 45vw); padding: 6px 16px; pointer-events: none; }
 #boss strong { font-size: 17px; }
@@ -421,6 +437,43 @@ body:has(#picker[open]) :is(header, footer, #task, #labels, #expedition) { visib
 }
 .tile.worn::before { content: "E"; inset: 0 auto auto 2px; color: var(--gold); }
 #details { margin-top: 12px; background: #0d2229; border-radius: 6px; padding: 0 10px; }
+#forge, #difficulty { display: flex; gap: 6px; flex-wrap: wrap; }
+#forge { padding-bottom: 10px; font-size: 13px; }
+#difficulty button { font-size: 13px; padding: 5px; }
+#difficulty [aria-pressed="true"], #spirit.ready { color: #9affdb; background: #295a4e; }
+#lesson { max-height: 88vh; }
+#wallet, #arenaHint, #honors, #comboCue { color: var(--gold); font-size: 13px; }
+#setBonuses { font-size: 13px; }
+#setBonuses b, #comboCue { color: #82f4ed; }
+#setBonuses div { margin-top: 8px; }
+#comboCue { overflow-wrap: anywhere; }
+#results {
+  position: fixed;
+  left: 50%;
+  top: 48%;
+  transform: translate(-50%, -50%);
+  width: min(480px, 94vw);
+  max-height: 54vh;
+  overflow: auto;
+  padding: 14px;
+  font-size: 13px;
+  text-align: center;
+}
+#closeResults { float: right; font-size: 22px; }
+#results table { width: 100%; font-size: 12px; }
+#results th, #results td { padding: 4px 2px; overflow-wrap: anywhere; }
+#results tbody tr:nth-child(odd) { background: #ffffff0d; }
+#honors { margin-top: 8px; white-space: pre-line; }
+#earnings { margin: 10px 0; color: #94f3c0; }
+#results small { color: #c3dfce; }
+#skills { flex-wrap: wrap; justify-content: center; }
+@media (max-width: 1150px) {
+  #results:has(~ #roll:not([hidden])) { left: 12px; width: calc(100vw - 350px); transform: translateY(-50%); }
+  #skills { font-size: 12px; gap: 7px; padding: 7px; max-width: 51vw; }
+}
+@media (max-width: 760px) {
+  #results:has(~ #roll:not([hidden])) { top: 6px; width: calc(100vw - 24px); max-height: 40vh; transform: none; }
+}
 .item { display: flex; gap: 12px; align-items: center; padding: 9px 0; font-size: 14px; }
 .item > div { flex: 1; }
 .item canvas { width: 38px; }
