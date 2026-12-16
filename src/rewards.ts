@@ -1,9 +1,7 @@
-import { attackBonus, heroes, isCloak, maxHP, starterCloak, starterWeapon, weapons, type Cloak, type Difficulty, type Hero, type LocalHero, type Weapon } from "./world.ts";
+import { attackBonus, heroes, isCloak, starterCloak, starterWeapon, weapons, type Cloak, type Difficulty, type Hero, type LocalHero, type Weapon } from "./world.ts";
+import { xpPerWin, levelCap, nextLevel, levelHP, salvageValue, rankLimit, payout, rewardMultiplier, rarityThresholds } from "./balance/progression.ts";
+export { xpPerWin, levelCap, nextLevel, levelHP, salvageValue, rankLimit };
 
-export const xpPerWin = 50;
-export const levelCap = 100;
-export const nextLevel = (level: number) => 100 + 25 * (level - 1);
-export const levelHP = (level: number) => maxHP + 5 * (level - 1);
 export const choices = ["Need", "Greed", "Pass"] as const;
 export type Choice = typeof choices[number];
 export const slots = ["focus", "charm", "head", "chest", "gloves", "boots", "ring", "cape"] as const;
@@ -11,9 +9,7 @@ export type Slot = typeof slots[number];
 const tiers = ["Common", "Rare", "Epic", "Legendary"] as const;
 export const sets = ["Guardian", "Whisperwood", "Shadowleaf"] as const;
 export type SetCounts = Record<typeof sets[number], number>;
-export const salvageValue = { Common: 1, Rare: 3, Epic: 8, Legendary: 20 };
 export const enhanceCost = (item: Item) => (item.rank + 1) * 5;
-export const rankLimit = 5;
 export type Item = {
   set: typeof sets[number]; rank: number;
   id: string; name: string; slot: Slot; rarity: typeof tiers[number];
@@ -24,6 +20,11 @@ export type Profile = {
   level: number; xp: number; cloak: Cloak; weapon: Weapon; bag: Item[]; equipped: Partial<Record<Slot, string>>;
 };
 export type Roll = { item: Item; eligible: Hero[]; votes: Partial<Record<Hero, Choice>>; expires: number };
+export type RollResult = {
+  item: Item; winner: Hero; priority: Choice | null; summary: string;
+  votes: { name: Hero; choice: Choice }[];
+  rounds: { name: Hero; value: number; round: number }[];
+};
 export type Progress = { profiles: Record<Hero, Profile>; roll: Roll | null; pending?: Roll[] };
 export type LegacyNames = Partial<Record<LocalHero, string>>;
 
@@ -101,7 +102,7 @@ function scaleItem(item: Item) {
 function drop(difficulty: Difficulty): Item {
   const chance = Math.random();
   const tier = Math.max(difficulty === "Nightmare" ? 2 : difficulty === "Hard" ? 1 : 0,
-    chance < .55 ? 0 : chance < .88 ? 1 : chance < .98 ? 2 : 3);
+    rarityThresholds.filter(limit => chance >= limit).length);
   const { slot, name } = drops[Math.floor(Math.random() * drops.length)]!;
   const item: Item = { id: crypto.randomUUID(), name, slot, rarity: tiers[tier]!, power: 0, health: 0, stance: 0,
     rank: 0, set: sets[Math.floor(Math.random() * sets.length)]! };
@@ -115,19 +116,19 @@ export function rolls(progress: Progress) {
 
 export function reward(progress: Progress, contributors: Set<Hero>, now: number, difficulty: Difficulty = "Normal") {
   const item = drop(difficulty);
-  const multiplier = difficulty === "Nightmare" ? 3 : difficulty === "Hard" ? 2 : 1;
+  const multiplier = rewardMultiplier[difficulty];
   const notices: Partial<Record<Hero, string>> = Object.create(null);
   for (const name of contributors) {
     const p = progress.profiles[name]!;
-    p.gold += 120 * multiplier;
-    p.essence += 5 * multiplier;
-    let text = `+${120 * multiplier} gold · +${5 * multiplier} essence`;
-    if (Math.random() < .25) {
+    p.gold += payout.gold * multiplier;
+    p.essence += payout.essence * multiplier;
+    let text = `+${payout.gold * multiplier} gold · +${payout.essence * multiplier} essence`;
+    if (Math.random() < payout.personalChance) {
       const personal = drop(difficulty);
       p.bag.push(personal);
       text += ` · Personal: ${personal.rarity} ${personal.name} (${personal.set})`;
     }
-    if (!p.halo && Math.random() < .02 * multiplier) {
+    if (!p.halo && Math.random() < payout.haloChance * multiplier) {
       p.halo = true;
       text += " · Unlocked Firefly Halo!";
     }
@@ -152,7 +153,7 @@ export function reward(progress: Progress, contributors: Set<Hero>, now: number,
     notices[name] = text;
   }
   if (contributors.size > 1) {
-    const roll = { item, eligible: [...contributors].sort(), votes: Object.create(null), expires: now + 12000 };
+    const roll = { item, eligible: [...contributors].sort(), votes: Object.create(null), expires: now + payout.rollMs };
     if (!progress.roll) progress.roll = roll;
     else (progress.pending ??= []).push(roll);
   }
@@ -163,9 +164,16 @@ export function settle(progress: Progress, now: number, die = () => 1 + Math.flo
   if (!roll || !rolls(progress).includes(roll) || (now < roll.expires && roll.eligible.some(name => !Object.hasOwn(roll.votes, name)))) return;
   const priority = choices.find(choice => choice !== "Pass" && roll.eligible.some(name => roll.votes[name] === choice));
   let pool = priority ? roll.eligible.filter(name => roll.votes[name] === priority) : roll.eligible;
+  const rounds: RollResult["rounds"] = [];
+  let round = 0;
   let best = 0;
   do {
-    const scores = pool.map(() => die());
+    round++;
+    const scores = pool.map(name => {
+      const value = die();
+      rounds.push({ name, value, round });
+      return value;
+    });
     best = Math.max(...scores);
     pool = pool.filter((_, i) => scores[i] === best);
   } while (pool.length > 1);
@@ -174,7 +182,9 @@ export function settle(progress: Progress, now: number, die = () => 1 + Math.flo
   if (roll === progress.roll) progress.roll = progress.pending?.shift() ?? null;
   else progress.pending = progress.pending!.filter(r => r !== roll);
   const summary = priority ? `${priority} · ${best}` : "Everyone passed · random draw";
-  return `${winner} won ${roll.item.name}! ${summary}`;
+  return { item: roll.item, winner, priority: priority ?? null, rounds,
+    votes: roll.eligible.map(name => ({ name, choice: roll.votes[name] ?? "Pass" })),
+    summary: `${winner} won ${roll.item.name}! ${summary}` } satisfies RollResult;
 }
 
 function validProfile(p: Profile) {

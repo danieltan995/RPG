@@ -1,9 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { Encounter, fighter } from "../dist/encounter.js";
+import { Encounter, fighter, respawn } from "../dist/encounter.js";
 import { newProfile, reward } from "../dist/rewards.js";
 import { checkpoint, distance, guardianAttacks, guardianCore, guardianHP, guardianSpawn,
-  maxHP, maxStance, safeLane, tickRate, walkable, walkSpeed, waveRadius, weapons } from "../dist/world.js";
+  clearing, dodgeTicks, maxHP, maxStance, rootPrison, safeLane, threatened, tickRate, walkable, walkSpeed, waveRadius, weapons } from "../dist/world.js";
 
 function fox(name = "Ember", x = 0, y = -360) {
   return fighter({ name, x, y, map: "forest", dx: 0, dy: 0 });
@@ -94,6 +94,10 @@ test("movement, distance or final-tick damage cancels rescue; a party wipe leave
   b.hp = 1;
   strike(fight, team, b);
   for (const p of [a, b]) {
+    assert.equal(p.defeated, true);
+    assert.equal(p.hp, 0);
+    assert.equal(p.y, -360);
+    respawn(p);
     assert.equal(p.y, checkpoint(p.name).y);
     assert.equal(p.hp, p.stats.maxHP);
     assert.equal(p.leader, a.name);
@@ -263,6 +267,84 @@ test("dodge protects against impact, consumes a charge and recharges", () => {
   assert.equal(p.charges, 2);
 });
 
+test("the larger arena blocks walking and dodging out, allows late entry and opens after victory", () => {
+  const fight = new Encounter(), p = fox("Ember", 0, clearing.entrance - 1);
+  const late = fox("Briar", 24, clearing.entrance + 1);
+  assert.ok(walkable({ map: "forest", x: 245, y: -635 }));
+  p.hp = 60;
+  p.dy = 1;
+  late.dy = -1;
+  fight.tick([p, late]);
+  assert.equal(p.y, clearing.entrance);
+  assert.equal(p.hp, 60);
+  assert.ok(late.y < clearing.entrance);
+  fight.cast(p, "dodge", { x: 0, y: 1 });
+  run(fight, [p, late], dodgeTicks);
+  assert.equal(p.y, clearing.entrance);
+  assert.equal(p.hp, 60);
+  Object.assign(fight.state, { phase: "rest", hp: 0, remaining: 100 });
+  fight.tick([p, late]);
+  assert.ok(p.y > clearing.entrance);
+});
+
+test("dodge remains invulnerable through its last simulation tick, then expires", () => {
+  const fight = new Encounter(), p = fox();
+  fight.tick([p]);
+  p.dodge = 1;
+  p.dash = { x: 1, y: 0 };
+  strike(fight, [p], p);
+  assert.equal(p.hp, 100);
+  assert.equal(p.dodge, 0);
+  strike(fight, [p], p);
+  assert.equal(p.hp, 66);
+});
+
+test("Root Prison warns before trapping, can be walked or dodged out of, and both weapons can escape", () => {
+  for (const escape of ["walk", "dodge", "none"]) {
+    const fight = new Encounter(), p = fox();
+    fight.tick([p]);
+    Object.assign(fight.state, { phase: "snare", prey: p.name, targets: [{ x: p.x, y: p.y }], remaining: rootPrison.warningTicks });
+    assert.equal(p.root, 0);
+    if (escape === "walk") p.dx = 1;
+    if (escape === "dodge") {
+      run(fight, [p], rootPrison.warningTicks - 1);
+      fight.cast(p, "dodge", { x: 1, y: 0 });
+      fight.tick([p]);
+    } else run(fight, [p], rootPrison.warningTicks);
+    assert.equal(p.root > 0, escape === "none");
+    if (escape === "dodge") assert.ok(p.perfect);
+    if (escape === "none") {
+      fight.cast(p, "bolt", aim(p));
+      assert.equal(p.root, 0, "a trapped magic user hits their own roots, not the boss");
+    }
+  }
+  const fight = new Encounter(), p = fox("Briar");
+  fight.tick([p]);
+  Object.assign(fight.state, { phase: "prison", prey: p.name, remaining: 120 });
+  p.root = 8;
+  fight.cast(p, "burst", aim(p));
+  fight.tick([p]);
+  assert.equal(p.root, 0);
+});
+
+test("a full wipe stays defeated without teleporting or restarting until explicit recovery", () => {
+  const fight = new Encounter(), a = fox(), b = fox("Briar", 10);
+  a.leader = b.leader = a.name;
+  a.hp = b.hp = 1;
+  strike(fight, [a, b], a);
+  assert.ok(a.defeated && b.defeated);
+  run(fight, [a, b], 180);
+  assert.equal(a.hp + b.hp, 0);
+  assert.equal(a.y, -360);
+  assert.equal(fight.state.phase, "idle");
+  assert.equal(fight.state.bolts.length, 0);
+  respawn(a);
+  fight.tick([a, b]);
+  assert.equal(a.y, checkpoint(a.name).y);
+  assert.equal(b.hp, 0);
+  assert.ok(b.defeated);
+});
+
 test("daggers need range and aim, and each flurry hit checks distance again", () => {
   const fight = new Encounter(), p = fox("Briar", 0, -320);
   fight.cast(p, "bolt", aim(p));
@@ -421,7 +503,7 @@ test("a party can trigger cross-weapon and same-weapon combos; outsiders cannot 
     fight.cast(visitor, "burst", aim(visitor));
     run(fight, team, 6);
     assert.ok(a.mark);
-    assert.equal(fight.state.event, null);
+    assert.equal(fight.scores.get(a.name)?.combos ?? 0, 0);
     fight.cast(b, "burst", aim(b));
     run(fight, team, 6);
     assert.ok(fight.state.event.text.startsWith(label));
@@ -483,8 +565,10 @@ test("Perfect Dodge requires immediate danger and a full Spirit Link spends the 
   fight.cast(outsider, "dodge", aim(outsider));
   fight.cast(a, "dodge", aim(a));
   assert.equal(outsider.perfect, 0);
+  assert.equal(a.perfect, 0, "perfect benefits require a resolved attack, not a keypress");
+  run(fight, team, 4);
   assert.ok(a.perfect && a.shield);
-  assert.equal(a.burst, 50);
+  assert.equal(a.burst, 46);
   assert.equal(b.spirit, 100);
   fight.cast(b, "link", aim(b));
   assert.equal(a.link, 240);
@@ -537,6 +621,8 @@ test("Nightmare triggers Eclipse and each player gets one rescue per attempt", (
   assert.ok(a.rescueSpent);
   a.hp = 0;
   fight.tick([a, b]);
+  assert.equal(a.defeated, true);
+  respawn(a);
   assert.equal(a.y, checkpoint(a.name).y);
   Object.assign(b, checkpoint(b.name));
   fight.tick([a, b]);
@@ -555,11 +641,266 @@ test("six Whisperwood pieces improve Burst, shorten cooldown and trigger an extr
   assert.equal(fight.scores.get(a.name).damage, 36);
 });
 
+test("a confirmed perfect dodge converts just the next basic into a timed counter", () => {
+  for (const name of ["Ember", "Briar"]) for (const expire of [false, true]) {
+    const fight = new Encounter(), p = fox(name);
+    fight.tick([p]);
+    Object.assign(fight.state, { phase: "swing", remaining: 1, attack: "strike", targets: [{ x: p.x, y: p.y }] });
+    fight.cast(p, "dodge", { x: 1, y: 0 });
+    fight.tick([p]);
+    assert.equal(p.counter, 45);
+    Object.assign(fight.state, { phase: "recover", remaining: 90 });
+    run(fight, [p], expire ? 45 : 12);
+    fight.cast(p, "bolt", aim(p));
+    fight.tick([p]);
+    assert.equal(p.counter, 0);
+    assert.equal(!!p.riposte, !expire);
+    if (!expire) {
+      assert.equal(fight.state.hp, guardianHP - (name === "Ember" ? 18 : 15));
+      run(fight, [p], 10);
+      assert.equal(fight.state.hp, guardianHP - (name === "Ember" ? 18 : 15));
+    }
+  }
+});
+
+test("personal ultimates require charge, pay once and never consume Spirit Link", () => {
+  for (const name of ["Ember", "Briar"]) {
+    const fight = new Encounter(), p = fox(name);
+    fight.tick([p]);
+    Object.assign(fight.state, { phase: "recover", remaining: 90 });
+    fight.cast(p, "ultimate", aim(p));
+    assert.equal(p.ultimate, null);
+    fight.cast(p, "bolt", aim(p));
+    run(fight, [p], 10);
+    assert.ok(p.energy > 0);
+    const hp = fight.state.hp;
+    p.energy = p.spirit = 100;
+    fight.cast(p, "ultimate", aim(p));
+    fight.cast(p, "ultimate", aim(p));
+    assert.equal(p.spirit, 100);
+    run(fight, [p], 40);
+    assert.equal(hp - fight.state.hp, name === "Ember" ? 45 : 48);
+    assert.equal(p.energy, 0);
+    assert.equal(p.ultimate, null);
+  }
+});
+
+test("sync uses one living party partner within two seconds and supports all pairings", () => {
+  for (const first of ["magic", "daggers"]) for (const second of ["magic", "daggers"]) {
+    for (const delay of [0, 59, 61]) {
+      const fight = new Encounter(), a = fox(), b = fox("Briar"), other = fox("Fern");
+      const team = [a, b, other];
+      a.weapon = first;
+      b.weapon = second;
+      a.leader = b.leader = a.name;
+      fight.tick(team);
+      Object.assign(fight.state, { phase: "recover", remaining: 150, stance: 500 });
+      a.energy = b.energy = other.energy = 100;
+      fight.cast(a, "ultimate", aim(a));
+      fight.cast(other, "ultimate", aim(other));
+      assert.equal(other.ultimate.synced, false);
+      run(fight, team, delay);
+      fight.cast(b, "ultimate", aim(b));
+      assert.equal(b.ultimate.synced, delay < 60);
+      assert.equal(a.sync, 0);
+      if (delay < 60) assert.match(fight.state.event.text, /SYNC:/);
+      run(fight, team, 40);
+      assert.equal(fight.scores.get(b.name).damage, Math.round((second === "magic" ? 45 : 48) * (delay < 60 ? 1.25 : 1)));
+    }
+  }
+});
+
+test("Healing Bloom caps healing, excludes distant and fallen players, and credits only ally HP restored", () => {
+  const fight = new Encounter(), mage = fox(), ally = fox("Briar", 65), far = fox("Fern", 66), fallen = fox("Sky", 10);
+  const team = [mage, ally, far, fallen];
+  fight.tick(team);
+  mage.hp = far.hp = 50;
+  ally.hp = 97;
+  fallen.hp = 0;
+  fight.cast(mage, "sustain", aim(mage));
+  fight.cast(mage, "sustain", aim(mage));
+  assert.deepEqual(team.map(p => p.hp), [65, 100, 50, 0]);
+  assert.equal(fight.scores.get(mage.name).healing, 3);
+  assert.ok(fight.contributors.has(mage.name));
+  assert.equal(mage.sustain, 20 * tickRate);
+  assert.ok(mage.casting.bloom);
+  fight.tick(team);
+  assert.equal(mage.sustain, 20 * tickRate - 1);
+  const solo = new Encounter(), lone = fox();
+  solo.tick([lone]);
+  lone.hp = 90;
+  solo.cast(lone, "sustain", aim(lone));
+  assert.equal(lone.hp, 100);
+  assert.equal(solo.contributors.has(lone.name), false);
+});
+
+test("Siphon Strike heals once on a real dagger hit, never on a miss or cancelled swing", () => {
+  for (const outcome of ["hit", "far", "backwards", "cancel"]) {
+    const fight = new Encounter(), p = fox("Briar", 0, outcome === "far" ? -305 : -365);
+    p.hp = 60;
+    fight.tick([p]);
+    const hp = fight.state.hp;
+    fight.cast(p, "sustain", outcome === "backwards" ? { x: 0, y: 1 } : aim(p));
+    fight.cast(p, "sustain", aim(p));
+    assert.equal(p.hp, 60);
+    assert.equal(p.sustain, 12 * tickRate);
+    if (outcome === "cancel") fight.cast(p, "dodge", { x: 1, y: 0 });
+    run(fight, [p], 5);
+    assert.equal(p.hp, outcome === "hit" ? 72 : 60, outcome);
+    assert.equal(hp - fight.state.hp, outcome === "hit" ? 12 : 0, outcome);
+  }
+});
+
+test("defence cues require real prevention and a confirmed dodge is only counted once", () => {
+  const fight = new Encounter(), p = fox(), ally = fox("Briar", 12);
+  fight.tick([p, ally]);
+  fight.cast(p, "dodge", { x: 1, y: 0 });
+  fight.tick([p, ally]);
+  assert.equal(fight.cues.length, 0, "an empty dodge must not claim success");
+  strike(fight, [p, ally], { x: p.evade.x, y: p.evade.y });
+  assert.equal(fight.cues.filter(c => c.text === "DODGED!").length, 1);
+  strike(fight, [p, ally], p);
+  assert.equal(fight.cues.some(c => c.text.includes("DODGE")), false);
+  p.dodge = 0;
+  p.evade = null;
+  ally.hp = ally.stats.maxHP;
+  fight.cast(p, "defend", aim(p));
+  strike(fight, [p, ally], ally);
+  assert.ok(fight.cues.some(c => c.name === ally.name && c.text === "BLOCKED 17"));
+  const saved = fight.scores.get(p.name).saved;
+  ally.hp = 1;
+  strike(fight, [p, ally], ally);
+  assert.equal(fight.scores.get(p.name).saved, saved, "lethal overkill earns no imaginary mitigation");
+  const cancelled = new Encounter(), q = fox(), helper = fox("Briar", 20);
+  cancelled.tick([q, helper]);
+  Object.assign(cancelled.state, { phase: "swing", remaining: 1, stance: 1, targets: [{ x: q.x, y: q.y }] });
+  cancelled.cast(q, "dodge", { x: 1, y: 0 });
+  cancelled.cast(helper, "bolt", aim(helper));
+  cancelled.tick([q, helper]);
+  assert.equal(cancelled.state.phase, "stagger");
+  assert.equal(q.perfect, 0, "an interrupted attack cannot reward a perfect dodge");
+  assert.equal(cancelled.cues.some(c => c.text.includes("DODGE")), false);
+});
+
+test("personal danger distinguishes attack circles, safe lanes and a wave that has already passed", () => {
+  const fight = new Encounter(), p = fox();
+  Object.assign(fight.state, { phase: "swing", attack: "strike", targets: [{ x: p.x, y: p.y }] });
+  assert.equal(threatened(fight.state, p), true);
+  assert.equal(threatened(fight.state, { x: p.x + 40, y: p.y }), false);
+  fight.state.phase = "share";
+  assert.equal(threatened(fight.state, p), false, "gather markers must not be presented as escape warnings");
+  Object.assign(fight.state, { phase: "wave", remaining: 55 });
+  const boss = fight.state.guardian;
+  assert.equal(threatened(fight.state, { x: boss.x + 60, y: boss.y }), false);
+  assert.equal(threatened(fight.state, { x: boss.x + 40, y: boss.y + 40 }), true);
+  fight.state.remaining = 40;
+  assert.equal(threatened(fight.state, { x: boss.x + 40, y: boss.y + 40 }), false);
+});
+
+test("freeing roots opens a timed stance opportunity; sharing damage charges a party only once", () => {
+  const fight = new Encounter(), p = fox(), ally = fox("Briar", 20);
+  p.leader = ally.leader = p.name;
+  fight.tick([p, ally]);
+  Object.assign(fight.state, { phase: "prison", prey: p.name, remaining: 120, stance: 80, maxStance: 80 });
+  p.root = 8;
+  fight.cast(p, "bolt", aim(p));
+  assert.equal(p.root, 0);
+  assert.equal(fight.state.opening, 60);
+  fight.cast(ally, "bolt", aim(ally));
+  fight.tick([p, ally]);
+  assert.equal(fight.state.stance, 75, "dagger's 3 stance becomes 5 in the opening");
+  Object.assign(fight.state, { phase: "recover", remaining: 120 });
+  run(fight, [p, ally], 59);
+  assert.equal(fight.state.opening, 0);
+  ally.bolt = 0;
+  fight.cast(ally, "bolt", aim(ally));
+  fight.tick([p, ally]);
+  assert.equal(fight.state.stance, 72);
+  Object.assign(fight.state, { phase: "share", prey: p.name, remaining: 1 });
+  const spirit = p.spirit;
+  fight.tick([p, ally]);
+  assert.equal(p.spirit, spirit + 5);
+  assert.equal(ally.spirit, p.spirit);
+  assert.ok(fight.cues.some(c => c.text === "Damage shared: 2 players"));
+});
+
+test("low stance warns once and a break provides a full three-second coordinated damage window", () => {
+  const fight = new Encounter(), p = fox();
+  fight.tick([p]);
+  Object.assign(fight.state, { phase: "recover", remaining: 300, stance: 20 });
+  fight.cast(p, "bolt", aim(p));
+  run(fight, [p], 10);
+  assert.match(fight.state.event.text, /Stance almost broken/);
+  fight.cast(p, "burst", aim(p));
+  for (let i = 0; i < 10 && fight.state.phase !== "stagger"; i++) fight.tick([p]);
+  assert.equal(fight.state.remaining, 90);
+  assert.ok(fight.cues.some(c => c.kind === "stagger"));
+  p.bolt = 0;
+  fight.cast(p, "bolt", aim(p));
+  for (let i = 0; i < 10 && !fight.hits.some(h => h.amount === 18); i++) fight.tick([p]);
+  assert.ok(fight.hits.some(h => h.amount === 18 && h.critical));
+});
+
+test("private dodge and root lessons retry safely and complete only on the real mechanic", () => {
+  for (const lesson of ["dodge", "roots"]) {
+    const fight = new Encounter("Normal", lesson), p = fox();
+    p.hp = 1;
+    until(fight, [p], lesson === "dodge" ? "swing" : "snare");
+    const attempts = fight.state.practice.attempts;
+    if (lesson === "dodge") {
+      run(fight, [p], fight.state.remaining);
+      assert.equal(fight.state.practice.passed, false);
+      assert.ok(p.hp > 0 && !p.defeated);
+      until(fight, [p], "swing");
+      run(fight, [p], fight.state.remaining - 2);
+      fight.cast(p, "dodge", { x: 1, y: 0 });
+      run(fight, [p], 2);
+      assert.ok(fight.state.practice.attempts > attempts);
+    } else {
+      run(fight, [p], fight.state.remaining);
+      assert.ok(p.root);
+      assert.equal(fight.state.practice.passed, false);
+      fight.cast(p, "bolt", aim(p));
+    }
+    assert.equal(fight.state.practice.passed, true);
+    run(fight, [p], 120);
+    assert.equal(p.hp, p.stats.maxHP);
+    assert.equal(fight.state.practice.passed, true);
+    assert.notEqual(fight.state.phase, "rest");
+  }
+});
+
+test("party practice teaches shared damage and supports every weapon pairing without killing the Guardian", () => {
+  const share = new Encounter("Normal", "share"), a = fox(), b = fox("Briar", 20);
+  a.leader = b.leader = a.name;
+  until(share, [a], "recover");
+  run(share, [a], 100);
+  assert.equal(share.state.practice.passed, false);
+  until(share, [a, b], "share");
+  run(share, [a, b], 75);
+  assert.equal(share.state.practice.passed, true);
+  for (const [first, second] of [["magic", "magic"], ["magic", "daggers"], ["daggers", "magic"], ["daggers", "daggers"]]) {
+    const fight = new Encounter("Normal", "combo"), p = fox(), q = fox("Briar", 20);
+    p.weapon = first;
+    q.weapon = second;
+    p.leader = q.leader = p.name;
+    fight.tick([p, q]);
+    fight.state.hp = 1;
+    fight.cast(p, "burst", aim(p));
+    run(fight, [p, q], 9);
+    fight.cast(q, first === "magic" ? "burst" : "bolt", aim(q));
+    run(fight, [p, q], 9);
+    assert.equal(fight.state.practice.passed, true, `${first}/${second}`);
+    assert.equal(fight.state.hp, 1);
+    assert.notEqual(fight.state.phase, "rest");
+  }
+});
+
 test("mixed groups of 2-10 active players can defeat both phases in 75-100 seconds", t => {
   let roll = 0;
   const results = [];
   t.mock.method(Math, "random", () => roll++ % 2 ? .8 : .2);
-  for (const grouped of [false, true]) for (let size = 2; size <= 10; size++) for (const { delay, burst, missEvery } of [
+  for (const ultimates of [false, true]) for (const grouped of [false, true]) for (let size = 2; size <= 10; size++) for (const { delay, burst, missEvery } of [
     { delay: 0, burst: 90, missEvery: 0 },
     { delay: 2, burst: 105, missEvery: 10 }
   ]) {
@@ -578,7 +919,7 @@ test("mixed groups of 2-10 active players can defeat both phases in 75-100 secon
         p.dx = 0;
         if (phase === "swing") {
           if (distance(targets[0], p) < 29) p.dx = targets[0].x > guardian.x ? -1 : 1;
-        } else if (phase === "warning" || phase === "share") {
+        } else if (phase === "warning" || phase === "share" || phase === "snare") {
           if (phase === "share" && p.weapon === "magic" && remaining === 15) fight.cast(p, "defend", aim(p, guardian));
           if (remaining === 3) fight.cast(p, "dodge", { x: direction, y: 0 });
         } else if (phase === "wave" && !safeLane(guardian, p)) {
@@ -589,6 +930,7 @@ test("mixed groups of 2-10 active players can defeat both phases in 75-100 secon
         }
         const bolt = weapons[p.weapon].interval + delay;
         if (p.spirit === 100) fight.cast(p, "link", aim(p, guardian));
+        if (ultimates && p.energy === 100) fight.cast(p, "ultimate", aim(p, guardian));
         if (ticks % bolt === 0) {
           const miss = missEvery && (ticks / bolt + 1) % missEvery === 0;
           fight.cast(p, "bolt", miss ? { x: 0, y: 1 } : aim(p, guardian));
@@ -601,13 +943,13 @@ test("mixed groups of 2-10 active players can defeat both phases in 75-100 secon
       if (phase === "impact" && fight.state.combo === 2 && fight.state.phase === "swing") doubles++;
       ticks++;
     }
-    assert.equal(fight.state.phase, "rest", `${size} players, grouped ${grouped}, delay ${delay}: ${fight.state.hp} HP left`);
-    results.push({ size, grouped, delay, seconds: ticks / tickRate, waves, doubles });
+    assert.equal(fight.state.phase, "rest", `${size} players, grouped ${grouped}, ultimates ${ultimates}, delay ${delay}: ${fight.state.hp} HP left`);
+    results.push({ size, grouped, delay, ultimates, seconds: ticks / tickRate, waves, doubles });
     assert.ok(impacts > 0, "continuous casts must not prevent every strike");
     assert.equal(fight.contributors.size, size);
   }
-  for (const { size, grouped, delay, seconds, waves, doubles } of results) {
-    t.diagnostic(`${size} players, grouped ${grouped}, delay ${delay}: ${seconds.toFixed(1)}s, ${waves} waves, ${doubles} doubles`);
+  for (const { size, grouped, delay, ultimates, seconds, waves, doubles } of results) {
+    t.diagnostic(`${size} players, grouped ${grouped}, ultimates ${ultimates}, delay ${delay}: ${seconds.toFixed(1)}s, ${waves} waves, ${doubles} doubles`);
   }
   assert.ok(results.every(r => r.seconds >= 75 && r.seconds <= 100));
   assert.ok(results.every(r => r.waves > 0 && r.doubles > 0));
@@ -617,7 +959,7 @@ test("the Guardian scales to ten, locks difficulty, and keeps damage when more f
   const fight = new Encounter();
   const team = Array.from({ length: 10 }, (_, i) => fox(`Scout ${i}`, i * 4 - 20));
   fight.tick(team.slice(0, 3));
-  assert.equal(fight.state.maxHP, 12150);
+  assert.equal(fight.state.maxHP, 12000);
   assert.equal(fight.state.stance, 120);
   for (const p of team.slice(0, 3)) fight.cast(p, "burst", aim(p));
   until(fight, team.slice(0, 3), "stagger");
@@ -626,8 +968,8 @@ test("the Guardian scales to ten, locks difficulty, and keeps damage when more f
   assert.equal(fight.state.phase, "stagger");
   fight.tick(team);
   assert.notEqual(fight.state.phase, "stagger");
-  assert.equal(fight.state.maxHP, 40500);
-  assert.equal(fight.state.hp, 40500 - damage);
+  assert.equal(fight.state.maxHP, 40000);
+  assert.equal(fight.state.hp, 40000 - damage);
   assert.equal(fight.state.maxStance, 1600);
   fight.tick(team.slice(0, 2));
   assert.equal(fight.state.groupSize, 10);
@@ -635,12 +977,19 @@ test("the Guardian scales to ten, locks difficulty, and keeps damage when more f
   assert.equal(fight.state.maxHP, guardianHP);
 });
 
-test("a knockout returns to Mossprout; the shared encounter resets only after the last player leaves", () => {
+test("a knockout waits for explicit respawn; the public encounter resets only after the last living player leaves", () => {
   const fight = new Encounter(), a = fox(), b = fox("Briar");
   a.hp = 20;
   fight.tick([a, b]);
   fight.cast(b, "bolt", aim(b));
   until(fight, [a, b], "impact");
+  assert.equal(a.hp, 0);
+  assert.equal(a.defeated, true);
+  const y = a.y;
+  run(fight, [a, b], 30);
+  assert.equal(a.y, y);
+  respawn(a);
+  assert.equal(a.defeated, false);
   assert.equal(a.hp, maxHP);
   assert.equal(a.y, checkpoint(a.name).y);
   assert.equal(b.hp, 66);

@@ -24,7 +24,7 @@ See [design record](DESIGN.md) for the intended game. This is a staged plan; the
 
 ### Guardian balance playtest (develop)
 
-- Target 75–100 seconds for active mixed groups of 2–10 on Normal. Keep solo HP at 240, tune multiplayer HP to 4,050 per player with combos and expose the core progressively during prolonged group Rage fights.
+- Target 75–100 seconds for active mixed groups of 2–10 on Normal. Keep solo HP at 240, tune multiplayer HP to 4,000 per player with combos and expose the core progressively during prolonged group Rage fights.
 - At 40% HP, replace Quick Slam and Giant Root Slam with Double Slam and an expanding shockwave. Show the new phase, each swing's target, safe lanes and the damage bonus. Preserve stance interrupts, revives and public rewards.
 
 ### Cooperative combat and rewards (develop)
@@ -34,6 +34,30 @@ See [design record](DESIGN.md) for the intended game. This is a staged plan; the
 - **v0.2.3:** Root Prison, shared damage, support credit and Spirit Link.
 - **v0.2.4:** Guardian, Whisperwood and Shadowleaf sets, enhancement and salvage.
 - **v0.2.5:** Public Normal and private Hard/Nightmare, Eclipse, limited Nightmare rescues and the Eclipse Crown.
+
+### Group playtest feedback fixes (develop)
+
+- Expand the clearing to 500 by 348 world units and fit the battle camera; block accidental exits while allowing late entry.
+- Make every punch telegraph visible, extend visible dodge protection to 0.4 seconds and give Root Prison a dodgeable one-second warning.
+- Show animated, server-authoritative loot rolls and persistent winner details.
+- Replace instant wipe teleports with a defeat dialog and an explicit, faded return to Mossprout.
+
+### Combat teaching pass (develop)
+
+- Confirm defensive outcomes with real dodge, mitigation, sharing and rescue feedback.
+- Highlight the local character, personal danger and the Guardian's direction; offer optional attack-effect and damage-number reduction.
+- Encourage coordinated stance breaks with low-stance prompts, a three-second countdown and a restrained break effect.
+- Reward root avoidance and release with a two-second stance-damage opening; successful group mechanics also build Spirit.
+- Offer private, repeatable dodge/root lessons and party sharing/combo lessons through Mossprout, with no defeat or progression rewards.
+
+### Combat evolution · local development
+
+- **v0.2.6:** Confirmed Perfect Dodges open a 1.5-second counter window, including held left click.
+- **v0.2.7:** Slot 4 is a personal ultimate with a two-second party sync window. R remains Spirit Link.
+- **v0.2.8:** Environmental combat was playtested and removed to simplify the Guardian fight.
+- **v0.2.9:** Six telegraphed mutations with a trail preview. Hard draws one, Nightmare two compatible modifiers. Normal and lessons remain mutation-free.
+
+See the [tuning index](./DESIGN.md#balance-and-combat-code) before changing combat values.
 
 **Next proposal: v0.3.0 · Into the Wilderness** — ordinary creatures, expanded maps, gold spending and consumables.
 

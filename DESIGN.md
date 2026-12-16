@@ -26,7 +26,25 @@ This document records the direction from brainstorming sessions 1–14, **not a 
 
 ## 4. Equipment, loot and risk
 
-The v0.2.5 playtest rewards cooperation without requiring a particular party composition. Same-style and mixed-style pairs can both trigger combos. Public Normal welcomes solo players and multiple parties; Hard and Nightmare isolate each party or solo attempt. Each encounter has its own shared roll. Contributors also receive personal currency and a separate equipment chance, including players who protect, heal or free others without landing the final hit. See [combat and rewards](./README.md#xp-and-guardian-loot) for current tuning.
+The v0.2.9 playtest rewards cooperation without requiring a particular party composition. Same-style and mixed-style pairs can both trigger combos and synchronized ultimates. Public Normal welcomes solo players and multiple parties; Hard and Nightmare isolate each party or solo attempt. Each encounter has its own shared roll. Contributors also receive personal currency and a separate equipment chance, including players who protect, heal or free others without landing the final hit. See [combat and rewards](./README.md#xp-and-guardian-loot) for current tuning.
+
+Combat teaching uses confirmed defensive outcomes, personal hazard highlights and a visible stagger countdown rather than adding mandatory skills or roles. Root avoidance or release creates a short stance-breaking opportunity. Optional private lessons reuse the live attack rules for solo defence and party cooperation, but never grant progression rewards or defeat players.
+
+### Balance and combat code
+
+| To change | Start here |
+|---|---|
+| Weapon kits, counters, personal charge, Spirit Link, movement and recovery | [Player balance](./src/balance/player.ts) |
+| Difficulty, party scaling, Rage, attack timing and damage | [Guardian balance](./src/balance/guardian.ts) |
+| Mutation radii, effects, timings and incompatible pairs | [Arena balance](./src/balance/arena.ts) |
+| Level curve, currencies, rarity probabilities, salvage and roll duration | [Progression balance](./src/balance/progression.ts) |
+| Fighter creation, cooldowns, respawn and sliding | [Fighter lifecycle](./src/fighter.ts) |
+| Personal charge and sync rules | [Abilities](./src/abilities.ts) |
+| Hazard simulation and mutation selection | [Arena](./src/arena.ts) |
+| Boss phases, hit resolution, support credit and lesson flow | [Encounter](./src/encounter.ts) |
+| Hazard, counter and ultimate visuals | [Arena art](./src/arenaArt.ts) |
+
+Combat durations use 30 simulation ticks per second; loot roll expiry uses milliseconds. The server owns all hit, hazard and payout decisions. After tuning, run `npm test`. The encounter tests cover 72 Normal group simulations (2–10, party/public, two attack cadences, with/without ultimates). Preserve the 75–100s target and both Rage patterns. If adding a browser module, include it in the server's static asset allowlist.
 
 - Common, Rare, Epic and Legendary. Roll both bonus types and values. A legendary signature changes play, e.g. a bow that summons an echoing spectral fox. Rare drops stay random without pity counters.
 - Shared Need / Greed / Pass. Trust participants to decide, not their active gear. Highest roll in the highest participating category wins. One shared world-boss equipment pool for all meaningful contributors, including support. Visible rolls. Personal boss eggs are a separate exception.
@@ -41,7 +59,7 @@ The v0.2.5 playtest rewards cooperation without requiring a particular party com
 
 ## 6. Defeat and recovery
 
-- Stay where downed while a connected party member is fighting. Hold **T** nearby for **2 seconds** to revive a teammate; movement, damage or release interrupts. Unlimited rescues, 35% HP and 3 seconds of protection. No self-revival or companion rescue. Solo defeats and party wipes return players to the checkpoint. Successful rescuers earn public encounter credit alongside damage dealers.
+- Stay where downed while a connected party member is fighting. Hold **T** nearby for **2 seconds** to revive a teammate; movement, damage or release interrupts. Normal/Hard allow unlimited rescues; Nightmare allows one successful rescue per character per attempt. Restore 35% HP and 3 seconds of protection. No self-revival or companion rescue. Solo defeats and party wipes show a failure dialog; players explicitly return to the checkpoint through a fade instead of instantly teleporting. Successful rescuers earn public encounter credit alongside damage dealers.
 - Future checkpoint costs (not in v0.2.0): spent supplies stay spent, a little extra durability wear and lose **2% of XP earned within the current level**, not 2% of the whole requirement. Never lose a level, inventory, gear, gold, mastery or profession progress. At level 100 no XP loss. Increase wear only in the hardest tiers.
 - A dungeon wipe resets the boss to full health, not the dungeon; retry from outside the room. Public bosses keep fighting; run back from the shrine and rejoin immediately. Briefly retain disconnected combatants in-world with normal consequences and allow reconnection.
 

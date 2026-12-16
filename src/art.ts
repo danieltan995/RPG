@@ -1,4 +1,4 @@
-import { barrierRadius, bridgeY, clearing, cloaks, gates, guardianCore, guardianAttacks, meleeRange, mossprout, props, river, shareRadius, shockwave, waveRadius, type Cloak, type Point, type Prop, type Region, type Weapon } from "./world.ts";
+import { barrierRadius, bridgeY, clearing, cloaks, gates, guardianCore, guardianAttacks, meleeRange, mossprout, props, river, rootPrison, shareRadius, shockwave, threatened, waveRadius, weapons, type Cloak, type Hero, type Point, type Prop, type Region, type Weapon } from "./world.ts";
 import type { EncounterState, Fighter } from "./encounter.ts";
 import type { Item, Profile } from "./rewards.ts";
 
@@ -365,7 +365,7 @@ function whisperwood() {
   rect(-550, -830, 1100, 970, "#163c38");
   for (let y = -750; y < 135; y += 26) {
     for (let x = -520; x <= 520; x += 36) {
-      if (y >= clearing.north && y < gates.forest.y + 40 && Math.abs(x) < (y > clearing.entrance ? 78 : 200)) continue;
+      if (y >= clearing.north && y < gates.forest.y + 40 && Math.abs(x) < (y > clearing.entrance ? 78 : clearing.width + 34)) continue;
       forest.save();
       forest.translate(x + roll(13), y);
       if (roll(4)) oak(); else pine();
@@ -381,24 +381,26 @@ function whisperwood() {
     rect(-r + 6, y, 2 * r - 12, 1, "#438464");
     if (lane) rect(-16 - roll(5), y, 33 + roll(6), 1, "#b79860");
   }
-  oval(0, -388, 157, 94, "#55965f");
-  oval(0, -390, 130, 80, "#609f64");
+  const center = (clearing.north + clearing.entrance) / 2;
+  const depth = (clearing.entrance - clearing.north) / 2;
+  oval(0, center, w - 9, depth - 4, "#55965f");
+  oval(0, center - 2, w - 36, depth - 18, "#609f64");
   for (let i = 0; i < 350; i++) {
     const x = roll(110) - 55, y = gates.forest.y - roll(145);
     const path = Math.abs(x) < 15;
     rect(x, y, path ? 5 : 2, 1, path ? "#e4bd7c" : "#82b46c");
   }
-  for (let x = -154; x <= 165; x += 20) {
+  for (let x = -w; x <= w; x += 20) {
     if (Math.abs(x) > 74) leaves(x, clearing.entrance + 11 + roll(8), 13);
   }
   for (let i = 0; i < 3200; i++) {
-    const x = roll(340) - 170, y = roll(186) - 482;
+    const x = roll(2 * w) - w, y = clearing.north + roll(2 * depth);
     rect(x, y, 2 + roll(4), 1, roll(2) ? "#a3cc724d" : "#23634d4f");
     if (!roll(70)) flower(x, y, "#b8e6ed");
   }
   for (let i = 0; i < 40; i++) {
     const a = Math.PI * i / 20;
-    const x = Math.round(105 * Math.cos(a)), y = Math.round(-396 + 64 * Math.sin(a));
+    const x = Math.round((w - 60) * Math.cos(a)), y = Math.round(center + (depth - 40) * Math.sin(a));
     oval(x, y, 8, 5, "#43775e");
     oval(x, y - 2, 7, 4, "#94ae7a");
     rect(x - 3, y - 5, 6, 1, "#c7d58c");
@@ -604,7 +606,7 @@ function drawWave(ctx: CanvasRenderingContext2D, s: EncounterState) {
   ctx.restore();
 }
 
-export function creatures(ctx: CanvasRenderingContext2D, s: EncounterState, time: number, melee: boolean, obscuring: boolean) {
+export function creatures(ctx: CanvasRenderingContext2D, s: EncounterState, time: number, melee: boolean, obscuring: boolean, local?: Fighter, reducedMotion = false) {
   pen = ctx;
   for (let i = 1; i <= 52; i++) {
     const t = time / 900 + i * 42;
@@ -613,6 +615,25 @@ export function creatures(ctx: CanvasRenderingContext2D, s: EncounterState, time
   const impact = s.phase === "impact";
   const { guardian } = s;
   const { radius, warningTicks } = guardianAttacks.slam;
+  if (s.hp > 0 && s.phase !== "idle" && s.phase !== "rest") {
+    ctx.save();
+    ctx.strokeStyle = "#80ffed";
+    ctx.shadowColor = "#37ccdc";
+    ctx.shadowBlur = 8;
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(-clearing.width, clearing.entrance);
+    ctx.lineTo(clearing.width, clearing.entrance);
+    ctx.stroke();
+    ctx.setLineDash([5, 6]);
+    ctx.lineDashOffset = -time / 80;
+    ctx.strokeStyle = "#d5fff2";
+    ctx.beginPath();
+    ctx.moveTo(-clearing.width, clearing.entrance - 5);
+    ctx.lineTo(clearing.width, clearing.entrance - 5);
+    ctx.stroke();
+    ctx.restore();
+  }
   if (s.phase === "windup" || s.phase === "wave") drawWave(ctx, s);
   if (melee) {
     ctx.save();
@@ -626,6 +647,24 @@ export function creatures(ctx: CanvasRenderingContext2D, s: EncounterState, time
   }
   for (const t of s.targets) {
     if (s.phase === "prison") continue;
+    if (s.phase === "snare") {
+      ctx.save();
+      ctx.fillStyle = "#edbe3066";
+      ctx.strokeStyle = "#fff3a0";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(t.x, t.y, rootPrison.radius, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.lineWidth = 4;
+      ctx.strokeStyle = "#ff951c";
+      ctx.beginPath();
+      ctx.arc(t.x, t.y, rootPrison.radius - 3, -Math.PI / 2,
+        -Math.PI / 2 + Math.PI * 2 * (1 - s.remaining / rootPrison.warningTicks));
+      ctx.stroke();
+      ctx.restore();
+      continue;
+    }
     if (s.phase === "share") {
       ctx.save();
       ctx.beginPath();
@@ -651,7 +690,7 @@ export function creatures(ctx: CanvasRenderingContext2D, s: EncounterState, time
       continue;
     }
     if (s.attack === "strike") {
-      if (s.combo && !impact) {
+      if (!impact) {
         ctx.save();
         ctx.beginPath();
         ctx.arc(t.x, t.y, guardianAttacks.strike.radius, 0, Math.PI * 2);
@@ -659,6 +698,12 @@ export function creatures(ctx: CanvasRenderingContext2D, s: EncounterState, time
         ctx.fill();
         ctx.strokeStyle = "#ffdf94";
         ctx.lineWidth = 2;
+        ctx.stroke();
+        ctx.strokeStyle = "#fff9d6";
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.arc(t.x, t.y, guardianAttacks.strike.radius - 3, -Math.PI / 2,
+          -Math.PI / 2 + Math.PI * 2 * (1 - s.remaining / guardianAttacks.strike.swingTicks));
         ctx.stroke();
         ctx.restore();
       }
@@ -690,13 +735,53 @@ export function creatures(ctx: CanvasRenderingContext2D, s: EncounterState, time
       rect(x + 1, y - height - 4, 3, height - 2, "#ffcf60");
     }
   }
+  if (local?.hp && local.map === "forest" && local.y <= clearing.entrance) {
+    ctx.save();
+    if (threatened(s, local)) {
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = "#fff4cf";
+      ctx.setLineDash([6, 3]);
+      for (const t of s.targets) {
+        const r = s.phase === "snare" ? rootPrison.radius : guardianAttacks[s.attack].radius;
+        if (Math.hypot(t.x - local.x, t.y - local.y) > r) continue;
+        ctx.beginPath();
+        ctx.arc(t.x, t.y, r + 3, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+    }
+    if (s.prey === local.name && ["chase", "swing", "snare"].includes(s.phase)) {
+      const angle = Math.atan2(guardian.y - local.y, guardian.x - local.x);
+      ctx.translate(local.x, local.y - 12);
+      ctx.rotate(angle);
+      ctx.fillStyle = "#ffe07b";
+      ctx.strokeStyle = "#102a28";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(30, 0);
+      ctx.lineTo(20, -6);
+      ctx.lineTo(20, 6);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+  if (s.phase === "stagger" && s.remaining > 72) {
+    ctx.save();
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = "#fff1a0";
+    ctx.beginPath();
+    ctx.arc(guardian.x, guardian.y - 25, reducedMotion ? 49 : 35 + (90 - s.remaining) * 2, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+  }
   return [
     { y: mossprout.y, paint: () => sprout(time) },
     { y: guardian.y, paint: () => golem(s, time, obscuring) }
   ];
 }
 
-export function bolts(ctx: CanvasRenderingContext2D, s: EncounterState) {
+export function bolts(ctx: CanvasRenderingContext2D, s: EncounterState, owner?: Hero) {
   pen = ctx;
   const core = guardianCore(s.guardian);
   if (s.explosion) {
@@ -707,6 +792,7 @@ export function bolts(ctx: CanvasRenderingContext2D, s: EncounterState) {
     }
   }
   for (const b of s.bolts) {
+    if (owner && b.owner !== owner) continue;
     const r = b.strong ? 7 : 4;
     for (let i = 4; i >= 0; i--) {
       oval(b.x - i * b.dx / 3, b.y - i * b.dy / 3, r - i + 1, r - i + 1, b.strong ? "#ffa82ec4" : "#58d9ffe0");
@@ -875,7 +961,7 @@ const stabReach = [-2, 13, 9, 3];
 
 function thrust(stab: Stab, sleeve: string) {
   const reach = stabReach[stab.age - 1]!;
-  const blade = stab.strong ? "#ffc563" : "#8ae8fa";
+  const blade = stab.siphon ? "#6dff9a" : stab.strong ? "#ffc563" : "#8ae8fa";
   pen.rotate(Math.atan2(stab.dy, stab.dx));
   if (reach > 0) {
     rect(-2, -3, reach + 2, 6, ink);
@@ -898,7 +984,7 @@ function thrust(stab: Stab, sleeve: string) {
 function castMagic(cast: NonNullable<Fighter["casting"]>, sleeve: string) {
   const { dx, dy, age, strong } = cast;
   const extension = Math.min(1, age / 2, ((strong ? 11 : 8) - age) / 5);
-  const glow = strong ? "#ffb635" : "#58d9ff";
+  const glow = cast.bloom ? "#6dff9a" : strong ? "#ffb635" : "#58d9ff";
   for (const side of [-1, 1]) {
     if (!strong && side !== (dx < 0 ? -1 : 1)) continue;
     const x = side * 8, y = -10;
@@ -933,18 +1019,26 @@ export function aura(ctx: CanvasRenderingContext2D, pos: Point, p: Fighter, time
     ctx.fill();
     ctx.stroke();
   }
-  if (p.shadow || (p.perfect && p.dodge)) {
+  if (p.shadow || p.dodge) {
     const from = p.shadow ?? { x: pos.x - 28 * p.dash.x, y: pos.y - 28 * p.dash.y };
     for (let i = 1; i <= 3; i++) {
       ctx.globalAlpha = (4 - i) * .18;
       person(ctx, pos.x + (from.x - pos.x) * i / 3, pos.y + (from.y - pos.y) * i / 3,
         p.shadow ? "Violet" : "Gold", time, true, face, p.weapon);
     }
+    if (p.dodge) {
+      ctx.globalAlpha = 1;
+      ctx.strokeStyle = p.perfect ? "#ffe878" : "#b5fff6";
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.ellipse(pos.x, pos.y - 14, 17, 22, 0, 0, Math.PI * 2);
+      ctx.stroke();
+    }
   }
   ctx.restore();
 }
 
-export function person(ctx: CanvasRenderingContext2D, x: number, y: number, who: Cloak | "Maribel", time: number, moving: boolean, face: Point, weapon?: Weapon, stabs: Stab[] = [], casting: Fighter["casting"] = null, actor?: Fighter) {
+export function person(ctx: CanvasRenderingContext2D, x: number, y: number, who: Cloak | "Maribel", time: number, moving: boolean, face: Point, weapon?: Weapon, stabs: Stab[] = [], casting: Fighter["casting"] = null, actor?: Fighter, spinAge = 0) {
   pen = ctx;
   ctx.save();
   ctx.translate(Math.round(x), Math.round(y));
@@ -1031,6 +1125,11 @@ export function person(ctx: CanvasRenderingContext2D, x: number, y: number, who:
         thrust(swing, light);
         ctx.restore();
         continue;
+      }
+      if (spinAge) {
+        ctx.translate(0, -10);
+        ctx.rotate(spinAge * Math.PI / weapons.daggers.ultimate.interval);
+        ctx.translate(0, 10);
       }
       ctx.scale(side, 1);
       rect(9, -11, 2, 5, wood);

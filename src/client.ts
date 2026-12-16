@@ -1,5 +1,7 @@
 import { aura, bolts, creatures, ground, heroSprite, objects, person, portrait } from "./art.ts";
-import { clearing, cloaks, distance, gates, heroes, inClearing, isCloak, maribel, meleeRange, mossprout, playerLimit, reconnectSeconds, sameParty, starterCloak, talkRange, tickRate, weapons, type Damage, type Hero, type Point, type Update } from "./world.ts";
+import { abilityEffect, drawArena, hazardHint, modifierHint } from "./arenaArt.ts";
+import { meter as ultimateMeter, rechargeTicks } from "./balance/player.ts";
+import { clearing, cloaks, distance, gates, heroes, inClearing, isCloak, maribel, meleeRange, mossprout, playerLimit, reconnectSeconds, sameParty, starterCloak, talkRange, threatened, tickRate, weapons, type CombatCue, type Damage, type Hero, type Point, type Update } from "./world.ts";
 import type { EncounterState, Fighter, Score, Skill } from "./encounter.ts";
 import { setupBag } from "./bag.ts";
 import { setupSocial } from "./social.ts";
@@ -15,6 +17,15 @@ const lesson = document.querySelector<HTMLDialogElement>("#lesson")!;
 const arenaHint = document.getElementById("arenaHint")!;
 const modes = lesson.querySelectorAll<HTMLButtonElement>("[data-mode]");
 const results = document.getElementById("results")!;
+const defeat = document.querySelector<HTMLDialogElement>("#defeat")!;
+const respawnButton = document.querySelector<HTMLButtonElement>("#respawn")!;
+const dangerCue = document.getElementById("dangerCue")!;
+const staggerCue = document.getElementById("staggerCue")!;
+const practicePanel = document.getElementById("practicePanel")!;
+const practiceChoices = lesson.querySelectorAll<HTMLButtonElement>("[data-lesson]");
+const simpleEffects = document.querySelector<HTMLInputElement>("#simpleEffects")!;
+const ownNumbers = document.querySelector<HTMLInputElement>("#ownNumbers")!;
+const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
 const spirit = document.getElementById("spirit")!;
 const comboCue = document.getElementById("comboCue")!;
 const boss = document.querySelector<HTMLElement>("#boss")!;
@@ -40,6 +51,11 @@ let stopped = false;
 let encounter: EncounterState;
 let left = 0, top = 0;
 let firing = false, nextBolt = 0;
+const skillKeys = new Map<string, Skill>([
+  ["Digit1", "burst"], ["KeyQ", "burst"], ["Digit2", "defend"], ["KeyE", "defend"],
+  ["Digit3", "sustain"], ["Digit4", "ultimate"], ["KeyR", "link"], ["Space", "dodge"]
+]);
+let arenaView = false;
 let pointer: Point | undefined;
 
 function tag(text: string, style = "") {
@@ -173,9 +189,62 @@ function victory(message: Extract<Update, { type: "victory" }>) {
   results.hidden = false;
 }
 document.getElementById("closeResults")!.onclick = () => results.hidden = true;
+defeat.oncancel = event => event.preventDefault();
+respawnButton.onclick = () => {
+  respawnButton.disabled = true;
+  send({ type: "checkpoint" });
+};
 
 function showEncounter(me: Fighter) {
   const arena = inClearing(me);
+  const practice = encounter.practice;
+  practicePanel.hidden = !practice;
+  if (practice) {
+    const instructions = {
+      dodge: "Wait for the punch circle to nearly fill, then press Space. A confirmed DODGED completes the lesson.",
+      roots: "Move out of the amber circle, dodge the roots, or attack your roots if caught.",
+      share: "Gather at least two party members inside the purple circle before it fills.",
+      combo: "After a friend's Magic Burst, use 1. Or follow three dagger hits with a left click. Either weapon pairing works."
+    };
+    document.getElementById("practiceTitle")!.textContent = `Practice: ${practice.lesson}${practice.passed ? " · Complete!" : ""}`;
+    document.getElementById("practiceHint")!.textContent = practice.passed ? "Well done! Repeat the lesson or end practice to return to the trail." :
+      !arena ? "Enter the clearing together when ready. " + instructions[practice.lesson] : instructions[practice.lesson];
+    for (const id of ["repeatPractice", "leavePractice"]) {
+      document.querySelector<HTMLButtonElement>(`#${id}`)!.disabled = !!me.leader && me.leader !== me.name;
+    }
+  }
+  for (const button of practiceChoices) button.disabled = !!me.leader && me.leader !== me.name;
+  const danger = arena && me.hp > 0 && !practice?.passed && threatened(encounter, me);
+  const targeted = arena && me.hp > 0 && encounter.prey === me.name && ["chase", "swing", "snare"].includes(encounter.phase);
+  const hazard = arena && me.hp ? hazardHint(encounter, me) : "";
+  dangerCue.hidden = !danger && !targeted && !hazard;
+  dangerCue.textContent = danger ? "DANGER ON YOU · Move or dodge!" : hazard || "GUARDIAN TARGETING YOU";
+  const staggered = arena && encounter.phase === "stagger";
+  const almostBroken = arena && encounter.stance > 0 && encounter.stance <= encounter.maxStance * .2;
+  staggerCue.hidden = !staggered && !almostBroken && !(arena && encounter.opening);
+  staggerCue.textContent = staggered ? `STANCE BROKEN · ${(encounter.remaining / tickRate).toFixed(1)}s · Use 1 together!` :
+    almostBroken ? "Stance almost broken · Coordinate skill 1!" :
+    `ROOTS EXPOSED · ${(encounter.opening / tickRate).toFixed(1)}s · +50% stance damage`;
+  if (arenaView !== arena) {
+    arenaView = arena;
+    resize();
+  }
+  if (me.defeated) {
+    if (!defeat.open) {
+      stop();
+      gear.inventory.close();
+      social.dialog.close();
+      story.close();
+      lesson.close();
+      results.hidden = true;
+      respawnButton.disabled = false;
+      defeat.showModal();
+    }
+    document.getElementById("defeatTitle")!.textContent = encounter.phase === "idle" ? "Attempt failed" : "You were defeated";
+    document.getElementById("defeatHint")!.textContent = encounter.phase === "idle"
+      ? "No adventurers remain standing. Regroup on the safe trail, then enter when you are ready."
+      : "Your rescue is unavailable. Other adventurers can continue fighting while you return to the safe trail.";
+  } else defeat.close();
   const woods = me.map === "forest";
   gear.setCombat(arena && encounter.phase !== "rest");
   innkeeper.hidden = woods;
@@ -187,21 +256,23 @@ function showEncounter(me: Fighter) {
   document.getElementById("sky")!.classList.toggle("wounded", !!me.hurt);
   if (!arena) {
     locationPanel.querySelector(".title")!.textContent = woods ? "Whisperwood" : "Evervale";
-    locationPanel.querySelector(".subtitle")!.textContent = woods ? `Trail · ${encounter.difficulty}` : "Town Square";
+    const modifiers = encounter.arena.modifiers;
+    locationPanel.querySelector(".subtitle")!.textContent = woods ? `Trail · ${practice ? "Practice" : encounter.difficulty}${modifiers.length ? " · " + modifiers.join(" + ") : ""}` : "Town Square";
+    document.getElementById("modifiers")!.textContent = modifierHint(modifiers);
     for (const mode of modes) {
       mode.disabled = !!me.leader && me.leader !== me.name;
       mode.setAttribute("aria-pressed", String(mode.dataset.mode === encounter.difficulty));
     }
     document.getElementById("clue")!.hidden = woods;
     gate.textContent = woods ? "↓ Evervale" : "↑ Whisperwood";
-    trail.textContent = woods ? "↑ Mossprout & Guardian · ↓ Town" : "↑ Whisperwood · North of the fountain";
+    trail.textContent = woods ? modifierHint(modifiers) || "↑ Mossprout & Guardian · ↓ Town" : "↑ Whisperwood · North of the fountain";
     if (!woods && Math.abs(me.x) > 21 && me.y < -175) trail.textContent = `${me.x > 0 ? "←" : "→"} Follow the treeline to the trail`;
     return;
   }
   health.textContent = `HP ${me.hp}/${me.stats.maxHP}${me.rescueSpent ? " · No rescue" : ""}`;
   const size = encounter.groupSize;
   const group = size > 1 ? ` · ${size === 2 ? "Duo" : `${size} players`}` : "";
-  const mode = encounter.difficulty === "Normal" ? "Forest Guardian" : `${encounter.difficulty} Guardian`;
+  const mode = practice ? "Practice Guardian · No rewards" : encounter.difficulty === "Normal" ? "Forest Guardian" : `${encounter.difficulty} Guardian`;
   bossName.textContent = `${mode}${encounter.eclipse ? " · ECLIPSE" : encounter.rage ? " · RAGE" : ""}${group}`;
   boss.classList.toggle("rage", encounter.rage);
   meter("life", encounter.vulnerability ? `+${encounter.vulnerability}% DMG · HP` : "HP", encounter.hp, encounter.maxHP);
@@ -214,6 +285,7 @@ function showEncounter(me: Fighter) {
   const slam = encounter.attack === "slam";
   const status = {
     idle: "Awakening…",
+    snare: encounter.prey === self ? "Roots under you! Move or press Space!" : `Root Prison targeting ${encounter.prey} · Move clear!`,
     prison: `Break ${encounter.prey}'s roots! · ${seconds(encounter.remaining)}`,
     share: `Gather on ${encounter.prey} · ${seconds(encounter.remaining)}`,
     chase: encounter.prey === self ? "Chasing you!" : `Chasing ${encounter.prey}`,
@@ -225,17 +297,34 @@ function showEncounter(me: Fighter) {
     recover: hint, stagger: outOfReach ? hint : "Staggered · Double damage!",
     rest: `Victory! Wakes in ${seconds(encounter.remaining)}`
   };
-  const text = status[encounter.phase];
+  const text = practice?.passed ? "Lesson complete · Repeat or end practice" :
+    practice && encounter.phase === "recover" && practice.lesson !== "combo"
+      ? `Next practice attempt in ${seconds(encounter.remaining)} · Get ready`
+      : status[encounter.phase];
   if (phase.textContent !== text) phase.textContent = text;
-  phase.classList.toggle("danger", encounter.phase === "warning" || encounter.phase === "swing");
+  phase.classList.toggle("danger", ["warning", "swing", "snare", "windup", "share"].includes(encounter.phase));
   phase.classList.toggle("charged", slam && encounter.phase === "warning");
-  document.getElementById("basic")!.textContent = outOfReach ? "Get closer" : kit.bolt.name;
+  const basic = document.getElementById("basic")!;
+  basic.textContent = me.counter ? `Counter ${(me.counter / tickRate).toFixed(1)}s` : outOfReach ? "Get closer" : kit.bolt.name;
+  basic.classList.toggle("ready", !!me.counter);
   document.getElementById("burst")!.textContent = me.burst ? seconds(me.burst) : kit.burst.name;
   document.getElementById("defend")!.textContent = me.defense ? seconds(me.defense) : melee ? "Step" : "Barrier";
+  document.getElementById("sustain")!.textContent = me.sustain ? seconds(me.sustain) : kit.sustain.name;
+  const ultimate = document.getElementById("ultimate")!;
+  const ready = me.energy >= ultimateMeter.full;
+  ultimate.classList.toggle("ready", ready && !practice);
+  ultimate.textContent = practice ? "Practice" : ready ? kit.ultimate.name :
+    `Ult ${Math.floor(me.energy * 100 / ultimateMeter.full)}%`;
+  ultimate.title = kit.ultimate.name;
   spirit.hidden = !me.leader;
   spirit.classList.toggle("ready", me.spirit >= 100 || !!me.link);
   spirit.querySelector("span")!.textContent = me.link ? `Linked ${seconds(me.link)}` : `Spirit ${me.spirit}%`;
-  document.getElementById("dodge")!.textContent = me.charges ? `Dodge ×${me.charges}` : seconds(me.recharge);
+  document.getElementById("evade")!.classList.toggle("dodging", !!me.dodge);
+  document.getElementById("dodge")!.textContent = me.dodge ? "DODGING · Safe" :
+    `Dodge ×${me.charges}${me.recharge ? ` · +1 in ${seconds(me.recharge)}` : ""}`;
+  const charge = document.querySelector<HTMLProgressElement>("#dodgeCharge")!;
+  charge.max = rechargeTicks;
+  charge.value = rechargeTicks - me.recharge;
 }
 
 async function changeMap() {
@@ -253,7 +342,11 @@ async function changeMap() {
 function receive(actors: Fighter[]) {
   const current = players.get(self)?.target;
   if (pending) pending = actors;
-  else if (current && actors.some(p => p.name === self && p.map !== current.map)) {
+  else if (current && actors.some(p => p.name === self &&
+      (p.map !== current.map || (p.arena !== current.arena && distance(p, current) > 15) ||
+      (encounter.practice && inClearing(current) && !inClearing(p) && distance(p, current) > 15) ||
+      (!current.hp && p.hp > 0 && !inClearing(p))))) {
+    defeat.close();
     pending = actors;
     void changeMap();
   } else setState(actors);
@@ -276,7 +369,7 @@ function setState(actors: Fighter[]) {
     if (previous) {
       if (actor.name === self && !actor.hp && previous.target.hp) stop();
       if (actor.name === self && previous.target.reviving && !actor.reviving) holdingT = false;
-      if (previous.target.map !== actor.map) {
+      if (previous.target.map !== actor.map || (actor.name === self && traveling)) {
         previous.x = actor.x;
         previous.y = actor.y;
       }
@@ -309,7 +402,10 @@ function setState(actors: Fighter[]) {
   }
   const partners = actors.filter(a => a !== me && sameParty(me, a) && a.hp && !a.disconnected);
   const marked = partners.find(a => a.mark), exposed = partners.find(a => a.exposed === 3);
-  const cue = encounter.event?.text ?? (!me.comboDelay && marked ? `Q · Trigger ${marked.name}'s Mark` :
+  const sync = partners.find(a => a.sync && a.syncLeader === me.leader);
+  const cue = me.energy >= ultimateMeter.full && sync && !encounter.practice
+    ? `4 · Sync with ${sync.name} · ${(sync.sync / tickRate).toFixed(1)}s`
+    : encounter.event?.text ?? (!me.comboDelay && marked ? `1 · Trigger ${marked.name}'s Mark` :
     !me.comboDelay && exposed ? `Click · Trigger ${exposed.name}'s Exposed` : "");
   comboCue.hidden = !cue;
   comboCue.textContent = cue;
@@ -321,12 +417,22 @@ function damage(hits: Damage[]) {
   const local = players.get(self);
   if (!local || !inClearing(local.target)) return;
   for (const hit of hits) {
+    if (ownNumbers.checked && hit.source !== self) continue;
     const text = hit.incoming ? `−${hit.amount}` : `${hit.critical ? "CRIT " : ""}${hit.amount}`;
     const element = tag(text, `damage ${hit.incoming ? "taken" : hit.critical ? "critical" : ""}`);
     if (hit.source !== self) element.classList.add("other");
     const offset = hit.incoming ? 0 : lane++ % 5 - 2;
     numbers.push({ x: hit.x + 27 * offset, y: hit.y - (hit.incoming ? 5 : 32 + 10 * (lane % 2)),
       element, start: performance.now() });
+  }
+}
+function combat(cues: CombatCue[]) {
+  const local = players.get(self);
+  if (!local || !inClearing(local.target)) return;
+  for (const cue of cues) {
+    if (cue.name !== self && cue.kind === "defence") continue;
+    const element = tag(cue.text, `damage combat-cue ${cue.kind}`);
+    numbers.push({ x: cue.x, y: cue.y - 36 - 12 * (lane++ % 3), element, start: performance.now() });
   }
 }
 function onMessage(event: MessageEvent) {
@@ -391,6 +497,9 @@ function onMessage(event: MessageEvent) {
       gear.update(self, message.profile, message.roll, message.notice);
       if (message.notice) chat("Rewards", message.notice);
       break;
+    case "loot":
+      gear.showResult(message.result);
+      break;
     case "chat": {
       chat(message.name, message.text, message.channel === "party");
       if (message.channel === "party") break;
@@ -408,6 +517,9 @@ function onMessage(event: MessageEvent) {
       break;
     case "damage":
       damage(message.hits);
+      break;
+    case "combat":
+      combat(message.cues);
       break;
     case "error":
       if (picker.open) {
@@ -442,6 +554,7 @@ function offline(event: CloseEvent) {
   lesson.close();
   gear.inventory.close();
   social.dialog.close();
+  defeat.close();
   social.invitation(null);
   const info = notice.querySelector("p")!;
   if (!notice.open) notice.showModal();
@@ -502,7 +615,7 @@ canvas.onpointerdown = e => {
     if (other) social.open(other.target.name);
     return;
   }
-  if (!me.target.hp) return;
+  if (!me.target.hp || holdingT) return;
   firing = true;
   cast("bolt");
   nextBolt = performance.now() + 100;
@@ -525,13 +638,25 @@ for (const mode of modes) mode.onclick = () => {
   arenaHint.textContent = "";
   send({ type: "difficulty", difficulty: mode.dataset.mode });
 };
+for (const button of practiceChoices) button.onclick = () => {
+  arenaHint.textContent = "";
+  send({ type: "practice", lesson: button.dataset.lesson });
+};
+document.getElementById("leavePractice")!.onclick = () => {
+  stop();
+  send({ type: "practice", lesson: null });
+};
+document.getElementById("repeatPractice")!.onclick = () => {
+  stop();
+  send({ type: "practice", repeat: true });
+};
 window.addEventListener("keydown", event => {
   if (event.altKey || event.ctrlKey || event.metaKey || event.isComposing || stopped) return;
   if (event.target === input || event.target === social.channel) {
     if (event.key === "Escape") input.blur();
     return;
   }
-  if (event.repeat || !self || traveling) return;
+  if (event.repeat || !self || traveling || defeat.open) return;
   if (social.dialog.open) {
     if (event.code === "KeyP") social.dialog.close();
     return;
@@ -544,6 +669,7 @@ window.addEventListener("keydown", event => {
     if (event.code === "KeyT") (story.open ? story : lesson).close();
     return;
   }
+  const skill = skillKeys.get(event.code);
   if (event.code === "KeyV" && results.querySelector("tbody")!.childElementCount) {
     results.hidden = !results.hidden;
   } else if (event.code === "Escape") {
@@ -560,11 +686,9 @@ window.addEventListener("keydown", event => {
     release();
     keys.add(event.code);
     move();
-  } else if (event.code === "KeyE" || event.code === "KeyR") {
-    cast(event.code === "KeyE" ? "defend" : "link");
-  } else if (event.code === "KeyQ" || event.code === "Space") {
+  } else if (skill) {
     event.preventDefault();
-    cast(event.code === "KeyQ" ? "burst" : "dodge");
+    cast(skill);
   } else if (event.code === "KeyT") {
     const target = social.nearest();
     if (target && !keys.size) {
@@ -594,7 +718,9 @@ window.addEventListener("pagehide", () => {
 window.addEventListener("pageshow", event => { if (event.persisted) location.reload(); });
 
 function resize() {
-  const zoom = Math.max(innerWidth / 740, innerHeight / 460, Math.min(innerWidth / 572, innerHeight / 332), 1);
+  const zoom = arenaView ? Math.min(innerWidth / (2 * clearing.width + 70),
+    innerHeight / (clearing.entrance - clearing.north + 190)) :
+    Math.max(innerWidth / 740, innerHeight / 460, Math.min(innerWidth / 572, innerHeight / 332), 1);
   canvas.width = Math.round(innerWidth / zoom);
   canvas.height = Math.round(innerHeight / zoom);
   ctx.imageSmoothingEnabled = false;
@@ -615,32 +741,49 @@ function frame(now: number) {
   }
   const local = players.get(self);
   const focus = local ?? { x: 0, y: 22 };
-  if (firing && local && !local.target.bolt && !local.target.dodge && now >= nextBolt) {
+  if (firing && local && !local.target.bolt && !local.target.dodge &&
+      (!local.target.ultimate || local.target.root || local.target.counter) && now >= nextBolt) {
     cast("bolt");
     nextBolt = now + 100;
   }
   const map = local?.target.map ?? "town";
   const approach = map === "forest" ? Math.min(1, Math.max(0, (focus.y + 228) / (clearing.entrance + 228))) : 0;
   left = Math.round(canvas.width / 2 - focus.x * (1 - approach));
-  top = Math.round(canvas.height / 2 + (18 - focus.y) * (1 - approach) + 390 * approach);
+  top = Math.round(canvas.height / 2 + (18 - focus.y) * (1 - approach) -
+    ((clearing.north + clearing.entrance) / 2 + 12) * approach);
   function label(element: HTMLElement, p: Point, lift: number) {
     element.style.left = `${(left + p.x) * 100 / canvas.width}%`;
     element.style.top = `${(top + p.y - lift) * 100 / canvas.height}%`;
   }
   ctx.setTransform(1, 0, 0, 1, left, top);
   ground(ctx, now, map);
+  if (map === "forest" && arenaView && encounter.phase !== "rest") drawArena(ctx, encounter);
   const obscuring = map === "forest" && Array.from(players.values()).some(p =>
     p.target.map === map && p.y < encounter.guardian.y && p.y > encounter.guardian.y - 80 &&
     Math.abs(p.x - encounter.guardian.x) < 52);
   const draw = map === "town" ? objects(ctx, focus, now)
-    : creatures(ctx, encounter, now, local?.target.weapon === "daggers" && inClearing(local.target), obscuring);
+    : creatures(ctx, encounter, now, local?.target.weapon === "daggers" && inClearing(local.target), obscuring, local?.target, reducedMotion.matches);
   label(gate, gates[map], map === "town" ? 43 : -36);
   label(sprout, mossprout, distance(focus, mossprout) < 38 ? 58 : 35);
   if (map === "town") draw.push({ y: maribel.y, paint: () => person(ctx, maribel.x, maribel.y, "Maribel", now, false, { x: 0, y: 1 }) });
   label(innkeeper, maribel, 54);
   for (const [name, p] of players) {
     if (p.target.map !== map) continue;
-    if (p.target.barrier || p.target.shadow || p.target.perfect) aura(ctx, p, p.target, now, p.face);
+    if (name === self && inClearing(p.target)) {
+      ctx.save();
+      ctx.strokeStyle = "#071d28";
+      ctx.lineWidth = 5;
+      ctx.beginPath();
+      ctx.ellipse(p.x, p.y, 15, 7, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.strokeStyle = "#affff5";
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      ctx.restore();
+    }
+    const simplify = simpleEffects.checked && name !== self;
+    if ((p.target.ultimate || p.target.riposte) && !simplify) abilityEffect(ctx, p, p.target, encounter.guardian, reducedMotion.matches);
+    if (p.target.barrier || p.target.shadow || p.target.perfect || p.target.dodge) aura(ctx, p, p.target, now, p.face);
     if (local?.target.link && p !== local && p.target.link && sameParty(local.target, p.target)) {
       ctx.save();
       ctx.strokeStyle = "#8bffdf";
@@ -666,7 +809,9 @@ function frame(now: number) {
         ctx.ellipse(p.x, p.y - 15, 18, 23, 0, 0, Math.PI * 2);
         ctx.stroke();
       }
-      person(ctx, p.x, p.y, p.target.cloak, now, !!(p.target.dx || p.target.dy) && !p.target.root, p.face, p.target.weapon, p.stabs, p.target.casting, p.target);
+      person(ctx, p.x, p.y, p.target.cloak, now, !!(p.target.dx || p.target.dy) && !p.target.root, p.face, p.target.weapon,
+        simplify ? [] : p.stabs, simplify ? null : p.target.casting, p.target,
+        !simplify && !reducedMotion.matches ? p.target.ultimate?.age ?? p.target.riposte : 0);
       ctx.restore();
     } });
     const lift = !p.target.hp ? 20 : p.target.weapon === "daggers" && inClearing(p.target) ? 52 : 38;
@@ -675,9 +820,9 @@ function frame(now: number) {
   }
   draw.sort((a, b) => a.y - b.y);
   for (const part of draw) part.paint();
-  if (map === "forest") bolts(ctx, encounter);
+  if (map === "forest") bolts(ctx, encounter, simpleEffects.checked ? self : undefined);
   for (let i = numbers.length - 1; i >= 0; i--) {
-    const n = numbers[i]!, age = (now - n.start) / 850;
+    const n = numbers[i]!, age = (now - n.start) / (n.element.classList.contains("combat-cue") ? 1400 : 850);
     if (age >= 1 || map !== "forest") {
       n.element.remove();
       numbers.splice(i, 1);

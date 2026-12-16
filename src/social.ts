@@ -165,7 +165,7 @@ export function setupSocial(send: (message: object) => void, stop: () => void) {
     const text = helper ? `${helper.name} is reviving you` : !me.hp ? "Downed · Wait for help or" :
       rescue ? `Reviving ${rescue.target} · Keep holding T` : target ? `Hold T · Revive ${target.name} (${reviveTicks / tickRate}s)` :
       me.protection ? `Protected · ${Math.ceil(me.protection / tickRate)}s` : "";
-    prompt.hidden = !text;
+    prompt.hidden = !text || me.defeated;
     prompt.querySelector("span")!.textContent = text;
     progress.hidden = !rescue;
     progress.value = rescue?.ticks ?? 0;

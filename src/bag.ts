@@ -1,7 +1,7 @@
 import { choices, describe, enhanced, enhanceCost, levelCap, levelHP, nextLevel, rankLimit, salvageValue,
-  setCounts, sets, skillDamage, slots, stats, type Item, type Profile, type Roll } from "./rewards.ts";
+  setCounts, sets, skillDamage, slots, stats, type Item, type Profile, type Roll, type RollResult } from "./rewards.ts";
 import { heroSprite, itemIcon } from "./art.ts";
-import { attackBonus, weapons, type Hero } from "./world.ts";
+import { ultimateBonus, attackBonus, weapons, type Hero } from "./world.ts";
 
 const inventory = document.querySelector<HTMLDialogElement>("#inventory")!;
 const bag = document.querySelector<HTMLButtonElement>("#bag")!;
@@ -39,8 +39,8 @@ function itemRow(item: Item) {
 function showEquipment(profile: Profile, gearButton: (item: Item) => HTMLButtonElement) {
   for (const button of weaponButtons) button.setAttribute("aria-pressed", String(button.id === profile.weapon));
   document.getElementById("weaponHint")!.textContent = profile.weapon === "daggers"
-    ? "Close range · Q: Flurry · E: Shadow Step behind the Guardian and empower your next attack"
-    : "Long range · Q: Burst · E: Arcane Barrier halves nearby damage for 4s";
+    ? "Click: Slash / Shadow Riposte · 1: Flurry · 2: Shadow Step behind the Guardian and empower your next attack · 3: Siphon Strike heals 12 HP on a Guardian hit (12s) · 4: Thousand Shadows at full charge"
+    : "Click: Bolt / Spirit Beam · 1: Burst · 2: Arcane Barrier halves nearby damage for 4s · 3: Healing Bloom restores 15 HP to you and nearby allies (20s) · 4: Celestial Downpour at full charge";
   const loadout = document.getElementById("loadout")!;
   const model = document.getElementById("model")!;
   model.classList.toggle("daggers", profile.weapon === "daggers");
@@ -71,7 +71,7 @@ function showEquipment(profile: Profile, gearButton: (item: Item) => HTMLButtonE
 function showStats(profile: Profile) {
   const { maxHP, power, stance } = stats(profile);
   const baseHP = levelHP(profile.level);
-  const { bolt, burst, hits } = weapons[profile.weapon];
+  const { bolt, burst, hits, sustain, counter, ultimate } = weapons[profile.weapon];
   const counts = setCounts(profile);
   const stanceBonus = attackBonus(profile.weapon, stance);
   function row(label: string, base: number, bonus: number) {
@@ -90,14 +90,22 @@ function showStats(profile: Profile) {
     row(`${bolt.name} damage`, bolt.damage, skillDamage(profile.weapon, "bolt", power, counts) - bolt.damage),
     row(`${burst.name} damage`, burst.damage * hits, (skillDamage(profile.weapon, "burst", power, counts) - burst.damage) * hits),
     row(`${bolt.name} stance damage`, bolt.stance, stanceBonus),
-    row(`${burst.name} stance damage`, burst.stance * hits, stanceBonus * hits)
+    row(`${burst.name} stance damage`, burst.stance * hits, stanceBonus * hits),
+    ...("damage" in sustain ? [
+      row(`${sustain.name} damage`, sustain.damage, attackBonus(profile.weapon, power)),
+      row(`${sustain.name} stance damage`, sustain.stance, stanceBonus)
+    ] : []),
+    row(`${sustain.name} healing`, sustain.heal, 0),
+    row(`${counter.name} damage`, counter.damage, attackBonus(profile.weapon, power)),
+    row(`${counter.name} stance`, counter.stance, stanceBonus),
+    row(`${ultimate.name} damage (${ultimate.hits} hits)`, ultimate.damage * ultimate.hits, ultimateBonus(profile.weapon, power) * ultimate.hits)
   );
   document.getElementById("statsHint")!.textContent = profile.weapon === "daggers"
     ? "Flurry totals all 3 hits. Each strike gains half your gear power and stance bonuses, rounded up."
     : "Base includes your level bonus. Stagger doubles spell damage.";
   const effects = {
     Guardian: ["+30 HP", "10% damage reduction", "2s shield on perfect dodge"],
-    Whisperwood: ["+10% Q damage", "15% shorter Q cooldown", "Burst explodes for +50% damage"],
+    Whisperwood: ["+10% skill 1 damage", "15% shorter skill 1 cooldown", "Burst explodes for +50% damage"],
     Shadowleaf: ["+5% speed", "10% critical chance", "Perfect dodge empowers 3 attacks"]
   };
   document.getElementById("setBonuses")!.replaceChildren(...sets.map(set => {
@@ -119,6 +127,57 @@ export function setupBag(send: (message: object) => void, stop: () => void) {
   let page = 0;
   let selected: string | undefined;
   let current: Profile;
+  const dicePanel = document.getElementById("diceResult")!;
+  const diceFace = document.getElementById("diceFace")!;
+  const diceWinner = document.getElementById("diceWinner")!;
+  const diceScores = document.getElementById("diceScores")!;
+  const queuedResults: RollResult[] = [];
+  let diceTimer = 0;
+  function nextResult() {
+    window.clearInterval(diceTimer);
+    const result = queuedResults.shift();
+    dicePanel.hidden = !result;
+    if (!result) return;
+    document.getElementById("diceItem")!.replaceChildren(itemRow(result.item));
+    diceWinner.textContent = "Rolling d100...";
+    diceScores.replaceChildren();
+    diceFace.textContent = "?";
+    diceFace.classList.add("rolling");
+    const reveal = () => {
+      window.clearInterval(diceTimer);
+      diceFace.classList.remove("rolling");
+      diceFace.textContent = String(result.rounds.filter(r => r.name === result.winner).at(-1)!.value);
+      diceWinner.textContent = `${result.winner} won ${result.item.name}!`;
+      const rule = document.createElement("p");
+      rule.textContent = result.priority ? `${result.priority} has priority. Highest roll wins.` : "Everyone passed: random draw.";
+      diceScores.append(rule);
+      for (const vote of result.votes) {
+        const row = document.createElement("div");
+        const scores = result.rounds.filter(r => r.name === vote.name).map(r => r.value);
+        row.textContent = `${vote.name} · ${vote.choice} · ${scores.length ? scores.join(" -> ") : "Lower priority"}`;
+        if (vote.name === result.winner) row.className = "winner";
+        diceScores.append(row);
+      }
+      if (result.rounds.some(r => r.round > 1)) {
+        const note = document.createElement("p");
+        note.textContent = "Tied leaders rerolled. Earlier rolls appear first.";
+        diceScores.append(note);
+      }
+    };
+    if (matchMedia("(prefers-reduced-motion: reduce)").matches) reveal();
+    else {
+      const start = performance.now();
+      diceTimer = window.setInterval(() => {
+        if (performance.now() - start >= 1200) reveal();
+        else diceFace.textContent = String(1 + Math.floor(Math.random() * 100));
+      }, 70);
+    }
+  }
+  document.getElementById("closeDice")!.onclick = nextResult;
+  function showResult(result: RollResult) {
+    queuedResults.push(result);
+    if (dicePanel.hidden) nextResult();
+  }
   for (const button of weaponButtons) {
     button.onclick = () => {
       if (button.id !== current.weapon) send({ type: "weapon", weapon: button.id });
@@ -270,7 +329,7 @@ export function setupBag(send: (message: object) => void, stop: () => void) {
     }
   }
   return {
-    update, inventory, bag,
+    update, inventory, bag, showResult,
     setCombat(active: boolean) {
       if (active === combat) return;
       combat = active;

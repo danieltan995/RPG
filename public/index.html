@@ -9,7 +9,7 @@
   <script type="module" src="client.js"></script>
 </head>
 <body>
-  <canvas id="village" aria-label="Walk with WASD or arrows. T to talk. Go north around the fountain to Whisperwood. Click to attack, Q for special, Space to dodge."></canvas>
+  <canvas id="village" aria-label="Walk with WASD or arrows. T to talk. Go north around the fountain to Whisperwood. Left click to attack, 1 for special, 2 for defence, 3 for healing, 4 for ultimate, R for Spirit Link, Space to dodge."></canvas>
   <div id="sky"></div>
   <div id="labels"></div>
   <div id="fade" hidden></div>
@@ -99,6 +99,8 @@
   </section>
   <div id="prompt" hidden><kbd>T</kbd> <span>Talk to Maribel</span></div>
   <div id="reward" class="panel" role="status" hidden></div>
+  <div id="dangerCue" class="panel" role="status" hidden></div>
+  <div id="staggerCue" class="panel" role="status" hidden></div>
   <section id="results" class="panel" hidden aria-label="Battle results">
     <button id="closeResults" aria-label="Close results">×</button>
     <div class="subtitle" id="clearTime"></div>
@@ -117,7 +119,28 @@
     <div id="votes"></div>
     <small id="rollHint"></small>
   </section>
+  <section id="diceResult" class="panel" hidden aria-label="Loot dice result">
+    <button id="closeDice" aria-label="Close loot result">×</button>
+    <div class="subtitle">Guardian loot · Server roll</div>
+    <p id="diceWinner" role="status" aria-live="polite"></p>
+    <div id="diceItem"></div>
+    <div id="diceFace" aria-hidden="true">?</div>
+    <div id="diceScores"></div>
+  </section>
+  <dialog id="defeat" class="panel" aria-labelledby="defeatTitle">
+    <div class="subtitle">Forest Guardian</div>
+    <h2 id="defeatTitle">Attempt failed</h2>
+    <p id="defeatHint"></p>
+    <p>Your equipment and earned rewards are safe.</p>
+    <button id="respawn">Respawn at Mossprout</button>
+  </dialog>
   <footer>
+    <section id="practicePanel" class="panel" hidden aria-label="Practice lesson">
+      <strong id="practiceTitle"></strong>
+      <p id="practiceHint"></p>
+      <small>No XP, loot or currency. Mistakes cannot defeat you.</small>
+      <div><button id="repeatPractice">Repeat lesson</button> <button id="leavePractice">End practice</button></div>
+    </section>
     <section id="chat" aria-label="Chat">
       <div id="messages" role="log" aria-live="polite"></div>
       <form class="panel">
@@ -131,10 +154,12 @@
     </section>
     <div class="panel" id="controls"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> Move <kbd>T</kbd> Talk</div>
     <div class="panel" id="skills" hidden>
-      <span><kbd>Click</kbd> <span id="basic">Bolt</span></span>
-      <span><kbd>Q</kbd> <span id="burst">Burst</span></span>
-      <span><kbd>E</kbd> <span id="defend"></span></span>
-      <span><kbd>Space</kbd> <span id="dodge">Dodge</span></span>
+      <span title="Hold left click"><kbd>Click</kbd> <span id="basic">Bolt</span></span>
+      <span title="1 or Q"><kbd>1</kbd> <span id="burst">Burst</span></span>
+      <span title="2 or E"><kbd>2</kbd> <span id="defend"></span></span>
+      <span><kbd>3</kbd> <span id="sustain"></span></span>
+      <span><kbd>4</kbd> <span id="ultimate"></span></span>
+      <span id="evade"><kbd>Space</kbd> <span id="dodge">Dodge</span><progress id="dodgeCharge" max="120" value="120" aria-label="Next dodge charge"></progress></span>
       <span id="spirit" hidden><kbd>R</kbd> <span></span></span>
     </div>
   </footer>
@@ -180,6 +205,12 @@
       <small id="statsHint"></small>
       <div id="setBonuses"></div>
     </section>
+    <details id="combatDisplay">
+      <summary>Combat display</summary>
+      <label><input id="simpleEffects" type="checkbox"> Reduce other players' attack effects</label>
+      <label><input id="ownNumbers" type="checkbox"> Show only my damage numbers</label>
+      <small>Barriers, teammates, rescue indicators and boss warnings stay visible. Applies to this tab.</small>
+    </details>
     <small id="equipHint"></small>
   </dialog>
   <dialog id="story" class="panel">
@@ -199,12 +230,24 @@
     </div>
     <small>Gather on the trail. Solo players or party leaders choose for everyone. Hard and Nightmare are private, with recommended levels. Nightmare allows one rescue per fox per attempt.</small>
     <p id="arenaHint" role="status"></p>
+    <p id="modifiers"></p>
+    <fieldset id="practiceChoices">
+      <legend>Optional private practice · No rewards</legend>
+      <button data-lesson="dodge">Dodge a punch</button>
+      <button data-lesson="roots">Escape roots</button>
+      <button data-lesson="share">Share damage · Party</button>
+      <button data-lesson="combo">Trigger a combo · Party</button>
+      <small>Solo players or leaders choose. Party lessons need at least two players. Enter the clearing to begin; repeat or end at any time.</small>
+    </fieldset>
     <p>“I’m not a vegetable! I’m the lookout. See those glowing pillars? Step north between them and the Guardian wakes up.”</p>
-    <p>Aim at the glowing heart and hold left click. Magic fires from afar. With twin daggers, step inside the dashed ring and press <kbd>Q</kbd> for a three-hit flurry.</p>
+    <p>The glowing arena barrier lets friends enter late, but blocks exits until victory. If your attempt fails, choose Respawn at Mossprout to regroup.</p>
+    <p>Aim at the glowing heart and hold left click. Use <kbd>1</kbd> (or Q) for Magic Burst or a three-hit Flurry. With daggers, stay inside the dashed ring.</p>
     <p>Break its stance to stun it and deal double damage for three seconds. Switch styles in Bag → Equipment when safe.</p>
     <p>Press <kbd>P</kbd> to invite friends. Stand close and hold <kbd>T</kbd> for two seconds to rescue a downed ally. Moving or taking damage interrupts you.</p>
-    <p>Use <kbd>E</kbd> for a nearby barrier (magic) or Shadow Step (daggers). Dodge just before impact to recover cooldowns. Hit roots to free allies and gather in purple circles to split damage.</p>
-    <p>Party combos: follow a friend's Burst with your Q, or follow three dagger hits with a basic attack. At 100% Spirit use <kbd>R</kbd> to link your party for eight seconds.</p>
+    <p>Use <kbd>2</kbd> (or E) for a nearby barrier (magic) or Shadow Step (daggers). <kbd>Space</kbd> gives 0.4 seconds of dodge protection with a bright trail. Dodge just before impact to recover cooldowns. Move out of amber root warnings, or attack your roots if trapped. Gather in purple circles to split damage.</p>
+    <p><kbd>3</kbd> Healing Bloom restores 15 HP to you and nearby allies every 20s. With daggers, land Siphon Strike on the Guardian to restore 12 HP (12s cooldown).</p>
+    <p>After a Perfect Dodge, click or keep attacking within 1.5s for Spirit Beam or Shadow Riposte. Deal damage and help allies to fill <kbd>4</kbd>. Cast Celestial Downpour or Thousand Shadows within two seconds of a party member for a synchronized ultimate.</p>
+    <p>Party combos: follow a friend's Burst with <kbd>1</kbd>, or follow three dagger hits with a left click. At 100% Spirit use <kbd>R</kbd> to link your party for eight seconds.</p>
     <p>It chases whoever dealt the most damage in the last five seconds. Sidestep when its fist swings, then hit back while it recovers!</p>
     <p>Orange circles mean a giant slam! Break its stance, move clear or press <kbd>Space</kbd> just before impact.</p>
     <p>At 40% HP, the Guardian turns red. Stand in a green lane as the shockwave passes, then watch for two slams. Move again when the second mark appears!</p>

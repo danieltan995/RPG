@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { craft, newProfile, readProgress, reward, rolls as openRolls, setCounts, settle, stats } from "../dist/rewards.js";
-import { Encounter, fighter } from "../dist/encounter.js";
+import { Encounter, fighter, respawn } from "../dist/encounter.js";
 
 function start() {
   return { profiles: { Ember: newProfile("Ember"), Briar: newProfile("Briar") }, roll: null };
@@ -93,7 +93,14 @@ test("ties reroll, a timed out pair gets one random winner, and a settled roll c
     const end = progress.roll.expires;
     if (!votes.Briar) assert.equal(settle(progress, end - 1), undefined);
     const rolls = [32, 32, 94, 51];
-    assert.match(settle(progress, end, () => rolls.shift()), /Briar won/);
+    const result = settle(progress, end, () => rolls.shift());
+    assert.match(result.summary, /Briar won/);
+    assert.deepEqual(result.rounds, [
+      { name: "Briar", value: 32, round: 1 }, { name: "Ember", value: 32, round: 1 },
+      { name: "Briar", value: 94, round: 2 }, { name: "Ember", value: 51, round: 2 }
+    ]);
+    assert.equal(result.winner, "Briar");
+    assert.equal(result.priority, votes.Briar ? "Need" : null);
     assert.equal(settle(progress, end), undefined);
   }
   assert.equal(progress.profiles.Briar.bag.length, 2);
@@ -111,7 +118,11 @@ test("a persisted group roll pays XP to contributors only and awards exactly one
   for (const name of names.slice(1)) saved.roll.votes[name] = "Greed";
   for (const name of names.slice(3, 6)) saved.roll.votes[name] = "Need";
   const rolls = [75, 75, 12, 60, 65];
-  assert.match(settle(saved, 200, () => rolls.shift()), /Fox 4 won/);
+  const result = settle(saved, 200, () => rolls.shift());
+  assert.match(result.summary, /Fox 4 won/);
+  assert.equal(result.votes.find(v => v.name === "Fox 1").choice, "Greed");
+  assert.equal(result.rounds.some(r => r.name === "Fox 1"), false);
+  assert.equal(result.rounds.filter(r => r.round === 2).length, 2);
   assert.deepEqual(Object.values(saved.profiles).flatMap(p => p.bag), [saved.profiles["Fox 4"].bag[0]]);
 });
 
@@ -171,6 +182,8 @@ test("power and stance bonuses affect real hits and are retained on knockout", (
   assert.equal(fight.state.stance, 68);
   p.hp = 1;
   for (let i = 0; i < 40; i++) fight.tick([p]);
+  assert.equal(p.defeated, true);
+  respawn(p);
   assert.equal(p.hp, 120);
   assert.equal(p.stats.power, 3);
   assert.equal(fight.contributors.size, 0);

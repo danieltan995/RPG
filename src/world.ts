@@ -1,5 +1,9 @@
 import type { EncounterState, Fighter, Score } from "./encounter.ts";
-import type { Profile, Roll } from "./rewards.ts";
+import type { Profile, Roll, RollResult } from "./rewards.ts";
+import { tickRate, walkSpeed, reviveRange, type Weapon } from "./balance/player.ts";
+import { guardianAttacks, rootPrison, shockwave } from "./balance/guardian.ts";
+export * from "./balance/player.ts";
+export * from "./balance/guardian.ts";
 
 export type Point = { x: number; y: number };
 export const heroes = ["Ember", "Briar"] as const;
@@ -7,7 +11,8 @@ export type LocalHero = typeof heroes[number];
 export type Hero = string;
 export const difficulties = ["Normal", "Hard", "Nightmare"] as const;
 export type Difficulty = typeof difficulties[number];
-export const barrierRadius = 65, shareRadius = 60;
+export const practiceLessons = ["dodge", "roots", "share", "combo"] as const;
+export type PracticeLesson = typeof practiceLessons[number];
 export const playerLimit = 10;
 export const partyLimit = 4;
 export const reconnectSeconds = 20;
@@ -30,6 +35,7 @@ export type Region = "town" | "forest";
 export type Position = Point & { map: Region };
 export type Actor = Position & { name: Hero; dx: number; dy: number };
 export type Damage = Point & { amount: number; source: Hero; incoming: boolean; critical: boolean };
+export type CombatCue = Point & { name: Hero; text: string; kind: "defence" | "teamwork" | "stagger" };
 export type Update =
   | { type: "account" }
   | { type: "full"; registered: boolean }
@@ -38,9 +44,11 @@ export type Update =
   | { type: "state"; players: Fighter[]; encounter: EncounterState; online: number }
   | { type: "victory"; scores: Score[]; ticks: number; difficulty: Difficulty; rewards: string }
   | { type: "progress"; profile: Profile; roll: Roll | null; notice: string }
+  | { type: "loot"; result: RollResult }
   | { type: "chat"; name: Hero; text: string; channel?: "party" }
   | { type: "party"; text: string; invitation?: Hero | null }
   | { type: "damage"; hits: Damage[] }
+  | { type: "combat"; cues: CombatCue[] }
   | { type: "error"; text: string };
 
 export const spawn: Record<LocalHero, Position> = { Ember: { map: "town", x: 0, y: 22 }, Briar: { map: "town", x: 41, y: 24 } };
@@ -49,55 +57,33 @@ export const gateRadius = 21;
 export const maribel = { x: -113, y: -15 };
 export const fountain = { x: 0, y: -48 };
 export const talkRange = 33;
-export const tickRate = 30;
-export const reviveTicks = 2 * tickRate;
-export const reviveRange = 40;
 export const sameParty = (a: Fighter, b: Fighter) => !!a.leader && a.leader === b.leader;
 export function canRevive(a: Fighter, b: Fighter) {
-  return a.hp > 0 && b.hp === 0 && sameParty(a, b) && a.arena === b.arena && !a.root && !b.rescueSpent && !a.disconnected && !b.disconnected &&
+  return a.hp > 0 && b.hp === 0 && !b.defeated && sameParty(a, b) && a.arena === b.arena && !a.root && !b.rescueSpent && !a.disconnected && !b.disconnected &&
     inClearing(a) && inClearing(b) && distance(a, b) <= reviveRange;
 }
 export const mossprout = { x: -22, y: -250 };
 export const guardianSpawn = { x: 0, y: -418 };
 export const guardianCore = (boss: Point) => ({ x: boss.x, y: boss.y - 30 });
 export const guardianBody = 32;
-export const walkSpeed = 87;
-export const clearing = { entrance: -292, north: -484, width: 166 };
+export const clearing = { entrance: -292, north: -640, width: 250 };
 export const inClearing = (p: Position) => p.map === "forest" && p.y <= clearing.entrance;
 export const checkpoint = (name: Hero): Position => ({ map: "forest", x: name === "Ember" ? -6 : 12, y: -246 });
 export const distance = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y);
-export const maxHP = 100, guardianHP = 240, maxStance = 80;
-export const weapons = {
-  magic: {
-    name: "Magic", interval: 11, hits: 1,
-    bolt: { name: "Bolt", damage: 9, stance: 6 },
-    burst: { name: "Burst", damage: 22, stance: 50 }
-  },
-  daggers: {
-    name: "Twin daggers", interval: 6, hits: 3,
-    bolt: { name: "Slash", damage: 5, stance: 3 },
-    burst: { name: "Flurry", damage: 9, stance: 14 }
-  }
-};
-export type Weapon = keyof typeof weapons;
 export const starterWeapon = (hero: Hero): Weapon => hero === "Briar" ? "daggers" : "magic";
-export const meleeRange = 72;
-export function attackBonus(weapon: Weapon, value: number) {
-  return weapon === "daggers" ? Math.ceil(value / 2) : value;
-}
-export const dodgeTicks = 8;
-export const guardianAttacks = {
-  strike: { swingTicks: 15, reach: 56, radius: 26, damage: 34 },
-  slam: { warningTicks: 72, radius: 80, damage: 60 }
-};
-export const shockwave = {
-  warningTicks: 42, travelTicks: 60, speed: 6, halfWidth: 7, safeAngle: Math.PI / 9, damage: 40
-};
 export const waveRadius = (remaining: number) => (shockwave.travelTicks - remaining) * shockwave.speed;
 export function safeLane(center: Point, p: Point, diagonal = false) {
   const dx = p.x - center.x, dy = p.y - center.y;
   const x = Math.abs(diagonal ? dx + dy : dx), y = Math.abs(diagonal ? dx - dy : dy);
   return Math.min(x, y) <= Math.max(x, y) * Math.tan(shockwave.safeAngle);
+}
+export function threatened(s: EncounterState, p: Point) {
+  if (s.phase === "wave") return !safeLane(s.guardian, p, s.eclipse) &&
+    distance(s.guardian, p) >= waveRadius(s.remaining) - shockwave.halfWidth;
+  if (s.phase === "windup") return !safeLane(s.guardian, p, s.eclipse);
+  const radius = s.phase === "snare" ? rootPrison.radius :
+    s.phase === "swing" || s.phase === "warning" ? guardianAttacks[s.attack].radius : 0;
+  return radius > 0 && s.targets.some(t => distance(t, p) <= radius);
 }
 export const river = (y: number) => Math.round(234 + 11 * Math.sin(y / 46) + 4 * Math.sin(y / 17));
 export const bridgeY = 12;
@@ -154,11 +140,11 @@ export function walkable(point: Position, boss = guardianSpawn) {
   return !props.some(p => Math.abs(x - p.x) < p.width / 2 + 5 && y > p.y - p.depth - 2 && y < p.y + 4);
 }
 
-export function step(actor: Actor, dx = actor.dx, dy = actor.dy, speed = walkSpeed, boss = guardianSpawn) {
+export function step(actor: Actor, dx = actor.dx, dy = actor.dy, speed = walkSpeed, boss = guardianSpawn, confined = false) {
   if (!dx && !dy) return;
   const stride = speed / tickRate / Math.hypot(dx, dy);
   const x = actor.x + dx * stride;
-  const y = actor.y + dy * stride;
+  const y = confined ? Math.min(clearing.entrance, actor.y + dy * stride) : actor.y + dy * stride;
   const { map } = actor;
   if (walkable({ map, x, y: actor.y }, boss)) actor.x = x;
   if (Math.abs(actor.x) <= gateRadius && (map === "town" ? y < gates.town.y : y > gates.forest.y)) {

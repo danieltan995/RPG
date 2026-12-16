@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { WebSocketServer, WebSocket } from "ws";
 import { openAccounts } from "./accounts.ts";
-import { canRevive, difficulties, heroes, spawn, gates, checkpoint, inClearing, playerLimit, reconnectSeconds, sameParty, tickRate, walkable, type Difficulty, type Hero, type Position, type Update } from "./world.ts";
+import { canRevive, difficulties, heroes, spawn, gates, checkpoint, inClearing, playerLimit, practiceLessons, reconnectSeconds, sameParty, tickRate, walkable, type Difficulty, type Hero, type Position, type PracticeLesson, type Update } from "./world.ts";
 import { Encounter, fighter, respawn, type Fighter } from "./encounter.ts";
 import { Parties } from "./party.ts";
 import { choices, craft, newProfile, readProgress, reward, rolls, salvageValue, setCounts, settle, stats, type LegacyNames, type Progress } from "./rewards.ts";
@@ -12,7 +12,8 @@ import { choices, craft, newProfile, readProgress, reward, rolls, salvageValue, 
 const assets = new Map<string, readonly [string, string]>([
   ["/", ["public/index.html", "text/html"]],
   ["/style.css", ["public/style.css", "text/css"]],
-  ...["client", "world", "art", "rewards", "bag", "social"].map(name => [`/${name}.js`, [`dist/${name}.js`, "text/javascript"]] as const)
+  ...["client", "world", "art", "rewards", "bag", "social", "arenaArt", "balance/player", "balance/guardian",
+    "balance/progression", "balance/arena"].map(name => [`/${name}.js`, [`dist/${name}.js`, "text/javascript"]] as const)
 ] as const);
 
 function load(file: string, legacy?: LegacyNames): Record<Hero, Position> {
@@ -78,16 +79,26 @@ export function startTown(port: number, root: string, mode: TownMode = "local") 
     p.level = profile.level;
     p.hp = p.stats.maxHP;
   }
-  function chooseArena(p: Fighter, difficulty: Difficulty) {
+  function chooseArena(p: Fighter, difficulty: Difficulty, practice: PracticeLesson | null = null) {
     if (p.leader && p.name !== p.leader) return "Only the party leader can choose difficulty.";
     const team = [...world.values()].filter(a => a === p || sameParty(p, a));
     if (team.some(a => a.disconnected || a.map !== "forest" || inClearing(a))) return "Gather everyone on the safe forest trail first.";
-    if (arenas.get(p.arena)?.state.difficulty === difficulty && team.every(a => a.arena === p.arena)) return;
-    const room = difficulty === "Normal" ? 0 : nextArena++;
-    if (room) arenas.set(room, new Encounter(difficulty));
+    if (practice && (practice === "share" || practice === "combo") && team.length < 2) return "Invite a party member for this teamwork lesson.";
+    if (!practice && !arenas.get(p.arena)?.state.practice && arenas.get(p.arena)?.state.difficulty === difficulty && team.every(a => a.arena === p.arena)) return;
+    const room = difficulty === "Normal" && !practice ? 0 : nextArena++;
+    if (room) arenas.set(room, new Encounter(difficulty, practice));
     for (const a of team) {
       a.arena = room;
       a.dx = a.dy = 0;
+      respawn(a);
+    }
+  }
+  function leavePractice(p: Fighter) {
+    if (p.leader && p.name !== p.leader) return "Only the party leader can end or repeat the lesson.";
+    const room = p.arena;
+    for (const a of world.values()) if (a.arena === room) {
+      respawn(a);
+      a.arena = 0;
     }
   }
   let saveFailed = false;
@@ -168,7 +179,8 @@ export function startTown(port: number, root: string, mode: TownMode = "local") 
     for (const roll of rolls(progress)) {
       const result = settle(progress, Date.now(), undefined, roll);
       if (!result) continue;
-      updateProgress(Object.fromEntries(roll.eligible.map(name => [name, result])));
+      updateProgress(Object.fromEntries(roll.eligible.map(name => [name, result.summary])));
+      for (const [socket, p] of players) if (roll.eligible.includes(p.name)) send(socket, { type: "loot", result });
       changed = true;
     }
     return changed;
@@ -261,7 +273,20 @@ export function startTown(port: number, root: string, mode: TownMode = "local") 
       const { name } = actor;
       const profile = progress.profiles[name]!;
       const fight = arenas.get(actor.arena)!;
-      if (message?.type === "difficulty" && difficulties.includes(message.difficulty)) {
+      if (message?.type === "practice") {
+        let error: string | undefined;
+        if (message.repeat === true && fight.state.practice) {
+          if (actor.leader && actor.name !== actor.leader) error = "Only the party leader can repeat the lesson.";
+          else {
+            arenas.set(actor.arena, new Encounter("Normal", fight.state.practice.lesson));
+            for (const a of world.values()) if (a.arena === actor.arena) respawn(a);
+          }
+        } else if (message.lesson === null && fight.state.practice) error = leavePractice(actor);
+        else if (practiceLessons.includes(message.lesson)) error = chooseArena(actor, "Normal", message.lesson);
+        else error = "Choose a practice lesson at Mossprout.";
+        if (error) send(socket, { type: "error", text: error });
+        else publish();
+      } else if (message?.type === "difficulty" && difficulties.includes(message.difficulty)) {
         const error = chooseArena(actor, message.difficulty);
         if (error) send(socket, { type: "error", text: error });
         else publish();
@@ -290,7 +315,7 @@ export function startTown(port: number, root: string, mode: TownMode = "local") 
         actor.dy = message.dy;
         if (actor.dx || actor.dy) actor.reviving = null;
         publish();
-      } else if (message?.type === "cast" && ["bolt", "burst", "dodge", "defend", "link"].includes(message.skill)
+      } else if (message?.type === "cast" && ["bolt", "burst", "dodge", "defend", "sustain", "ultimate", "link"].includes(message.skill)
           && Number.isFinite(message.x) && Number.isFinite(message.y)) {
         fight.cast(actor, message.skill, message);
       } else if (message?.type === "vote" && choices.includes(message.choice)) {
@@ -401,7 +426,10 @@ export function startTown(port: number, root: string, mode: TownMode = "local") 
       if (fight.hits.length) {
         for (const [socket, p] of players) if (p.arena === id && inClearing(p)) send(socket, { type: "damage", hits: fight.hits });
       }
-      if (alive && fight.state.hp === 0) {
+      if (fight.cues.length) {
+        for (const [socket, p] of players) if (p.arena === id && inClearing(p)) send(socket, { type: "combat", cues: fight.cues });
+      }
+      if (!fight.state.practice && alive && fight.state.hp === 0) {
         const difficulty = fight.state.difficulty;
         const notices = reward(progress, fight.contributors, Date.now(), difficulty);
         for (const name of fight.contributors) {
