@@ -52,6 +52,11 @@ footer { bottom: 20px; align-items: flex-end; }
 }
 #identity .experience { min-width: 99px; }
 #identity #bag { grid-column: 1; grid-row: 2; }
+#exitDungeon { text-align: center; }
+#exitHint { color: var(--gold); }
+#confirmExit { margin-left: 6px; background: #623b2b; }
+.gate.nearExit { background: #164738; border-color: #9effd8; color: #cbffe7; }
+body:has(#skills:not([hidden])) .gate { transform: translate(36px, -100%); }
 #portrait {
   display: grid;
   place-items: center;
@@ -139,22 +144,26 @@ svg, #chat b { color: var(--gold); }
     </g>\
   </svg>") 20 20, crosshair;
 }
-#health { margin-top: 3px; font-weight: bold; color: #ffbdae; }
-#boss { width: min(330px, 45vw); padding: 6px 16px; pointer-events: none; }
-#boss strong { font-size: 17px; }
+#health { margin-top: 3px; font: bold 12px system-ui; color: #fff4dc; text-shadow: 0 1px 2px #31151d; padding: 2px 5px; border: 1px solid #763c31; background: linear-gradient(to right, #ba4645 var(--hp), #301d26 var(--hp)); }
+#health.low { border-color: #ffaf7e; color: #ffd1ac; }
+#boss { width: min(350px, 45vw); padding: 4px 10px; pointer-events: none; border-radius: 6px; }
+#boss strong { font-size: 15px; color: #ffdf98; }
+#boss strong::before, #boss strong::after { content: " ✦ "; color: #dfa95a; font-size: 12px; }
 #boss.rage { background: linear-gradient(#632f2c, #351c24); border-color: #ff754e; }
 #boss.rage strong { color: #ffd08b; }
 .bar { position: relative; background: #132121; height: 15px; margin: 3px 0; border-radius: 4px; overflow: hidden; }
 .bar span { display: block; height: 100%; transition: width .1s; }
-#life { background: #c84241; }
-#stance { background: #387f8a; }
+#life, #stance { box-shadow: inset 0 2px #ffffff40, inset 0 -3px #0003; }
+#life { background: linear-gradient(90deg,#a53344,#e86048); }
+#stance { background: linear-gradient(90deg,#23617b,#339c98); }
+#boss .bar { border-radius: 2px; outline: 1px solid #0c1d20; }
 .bar b { position: absolute; inset: 0; color: #fff; font: bold 11px/15px system-ui; text-shadow: 0 1px 2px #141326; }
 #phase { color: var(--gold); font-size: 13px; font-weight: bold; }
 #phase.danger { color: #ffab90; }
 #phase.charged { color: #ffe28b; }
-#dangerCue, #staggerCue { position: fixed; left: 50%; transform: translateX(-50%); max-width: min(460px, 90vw); padding: 6px 12px; text-align: center; font-size: 13px; font-weight: bold; pointer-events: none; }
-#dangerCue { top: 130px; color: #ffe0ad; border-color: #efb16d; }
-#staggerCue { top: 166px; color: #fff3a7; border-color: #efda73; }
+#dangerCue, #staggerCue { margin-top: 2px; padding: 1px; font-weight: bold; font-size: 12px; border-inline: 3px solid; }
+#dangerCue { background: #722f31; color: #ffe0ad; border-color: #ff9769; }
+#staggerCue { background: #22584e; color: #fff3a7; border-color: #efda73; }
 .combat-cue { font-size: 17px; color: #b7ffea; text-shadow: -2px -2px #092729, 2px 2px #092729, 0 0 4px #092729; }
 .combat-cue.stagger { color: #fff3a0; font-size: 23px; }
 #combatDisplay { margin-top: 16px; }
@@ -178,9 +187,6 @@ footer:has(#practicePanel:not([hidden])) {
   border-color: #86d7ca;
 }
 #practicePanel button { padding: 6px; margin-top: 8px; }
-#evade { position: relative; }
-#evade.dodging { color: #b5fff6; text-shadow: 0 0 8px #61ede0; }
-#dodgeCharge { display: block; width: 100%; height: 5px; accent-color: #8ffff0; }
 #defeat { max-width: min(420px, 90vw); text-align: center; border-color: #ebac7a; }
 #defeat::backdrop { background: #061819b8; }
 #respawn { padding: 12px 18px; border: 1px solid var(--gold); border-radius: 6px; }
@@ -197,8 +203,6 @@ footer:has(#practicePanel:not([hidden])) {
   #diceResult { top: 6px; right: 12px; max-height: 36vh; }
   #diceFace { width: 42px; height: 42px; font-size: 22px; }
 }
-#skills { padding: 12px; display: flex; gap: 15px; font-size: 14px; }
-#skills span { white-space: nowrap; }
 .wounded { box-shadow: inset 0 0 90px #ff3c2a99; }
 #chat { width: min(315px, 47vw); }
 #messages {
@@ -263,6 +267,12 @@ kbd {
   border-top: 5px solid #ffe790;
   border-left: 4px solid transparent;
   border-right: 4px solid transparent;
+}
+.label.below { transform: translate(-50%, 0); }
+.me.below::after { top: -4px; bottom: auto; transform: rotate(180deg); }
+body:has(#skills:not([hidden])) .label:not(.damage, .bubble) {
+  font-size: 11px;
+  padding: 1px 4px;
 }
 .bubble {
   max-width: min(230px, 43vw);
@@ -368,15 +378,18 @@ body:has(#picker[open]) :is(header, footer, #task, #labels, #expedition) { visib
   border-radius: 5px;
 }
 #account input:focus, #account select:focus { border-color: var(--gold); }
-#customize { display: grid; grid-template-columns: 100px 1fr; gap: 6px 14px; }
+#customize { display: grid; grid-template-columns: min(100px, 25vw) minmax(0, 1fr); gap: 6px 14px; }
+#customize label { grid-column: 2; min-width: 0; }
+#customize select { width: 100%; }
 #preview {
-  grid-row: span 2;
+  grid-row: 1 / span 4;
   display: grid;
   place-items: center;
   border-radius: 8px;
   background: radial-gradient(ellipse at center, #538765, #122928);
 }
-#preview canvas { width: 92px; }
+#customize:has(#speciesChoice[hidden]) #preview { grid-row: 1 / span 3; }
+#preview canvas { width: min(92px, 23vw); }
 #name, #phase, #reward, #bagTitle { overflow-wrap: anywhere; }
 #name { display: inline-block; max-width: min(160px, 20vw); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
 #account button { font-size: 16px; }
@@ -405,9 +418,12 @@ body:has(#picker[open]) :is(header, footer, #task, #labels, #expedition) { visib
 #inventory [role="tabpanel"] { min-height: 230px; }
 #inventory [role="tabpanel"] > small { display: block; margin-top: 12px; color: #c3dfce; text-align: center; }
 #inventory:has(#equipment:not([hidden])) { width: min(680px, 94vw); }
-#weapons { display: flex; justify-content: center; gap: 8px; }
-#weapons button { font-size: 14px; padding: 5px 12px; border-color: #668476; }
-#weapons [aria-pressed="true"] { background: #f9ce78; color: #182e2b; font-weight: bold; }
+#weapons, #origins { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; }
+#weapons button, #origins button { font-size: 14px; padding: 5px 10px; border-color: #668476; }
+#origins { margin-block: 6px; }
+#origins button { display: grid; justify-items: center; align-content: start; gap: 5px; padding: 6px; flex: 1; }
+#origins canvas { width: 38px; }
+#weapons [aria-pressed="true"], #origins [aria-pressed="true"] { background: #f9ce78; color: #182e2b; font-weight: bold; }
 #loadout {
   display: grid;
   grid-template-columns: 1fr 25% 1fr;
@@ -485,7 +501,7 @@ body:has(#picker[open]) :is(header, footer, #task, #labels, #expedition) { visib
 #forge, #difficulty { display: flex; gap: 6px; flex-wrap: wrap; }
 #forge { padding-bottom: 10px; font-size: 13px; }
 #difficulty button { font-size: 13px; padding: 5px; }
-#difficulty [aria-pressed="true"], #skills .ready { color: #9affdb; background: #295a4e; }
+#difficulty [aria-pressed="true"] { color: #9affdb; background: #295a4e; }
 #modifiers:empty { display: none; }
 #modifiers { color: var(--gold); }
 #lesson { max-height: 88vh; }
@@ -513,10 +529,8 @@ body:has(#picker[open]) :is(header, footer, #task, #labels, #expedition) { visib
 #honors { margin-top: 8px; white-space: pre-line; }
 #earnings { margin: 10px 0; color: #94f3c0; }
 #results small { color: #c3dfce; }
-#skills { flex-wrap: wrap; justify-content: center; }
 @media (max-width: 1150px) {
   #results:has(~ #roll:not([hidden])) { left: 12px; width: calc(100vw - 350px); transform: translateY(-50%); }
-  #skills { font-size: 12px; gap: 7px; padding: 7px; max-width: 51vw; }
 }
 @media (max-width: 760px) {
   #results:has(~ #roll:not([hidden])) { top: 6px; width: calc(100vw - 24px); max-height: 40vh; transform: none; }
@@ -541,9 +555,7 @@ button:disabled { cursor: default; opacity: .7; }
 @media (max-width: 800px), (max-height: 560px) {
   #boss { padding: 4px 8px; width: 39vw; }
   #boss strong { font-size: 14px; }
-  #phase, #skills { font-size: 12px; }
-  #skills { padding: 6px; gap: 6px; }
-  #skills > span { display: grid; gap: 4px; text-align: center; }
+  #phase { font-size: 12px; }
   header, footer { left: 10px; right: 10px; }
   header { top: 9px; }
   footer { bottom: 10px; }
@@ -594,10 +606,8 @@ button:disabled { cursor: default; opacity: .7; }
   #chat { width: 100%; }
   #boss { width: 45vw; left: 58%; }
   #health { font-size: 12px; }
-  #skills { position: fixed; bottom: 72px; left: 50%; transform: translateX(-50%); }
   footer:has(#practicePanel:not([hidden])) { grid-template-columns: 1fr; justify-items: center; }
   #practicePanel { width: 100%; }
-  #practicePanel:not([hidden]) ~ #skills { position: static; transform: none; max-width: 100%; grid-row: 2; }
   #roll { bottom: 140px; }
 }
 @media (max-width: 800px), (max-height: 620px) {
@@ -623,4 +633,150 @@ button:disabled { cursor: default; opacity: .7; }
   #minimap { width: 76px; }
   #allies div { padding: 0; }
   #messages { max-height: 52px; }
+}
+
+/* Keep the action bar and chat in separate grid cells, even with a full chat log. */
+footer:has(#skills:not([hidden])) {
+  display: grid;
+  grid-template-columns: min(28vw, 315px) minmax(0, 1fr);
+  gap: 12px;
+  justify-items: end;
+}
+footer:has(#skills:not([hidden])) #chat { width: 100%; }
+#skills {
+  position: relative;
+  display: flex;
+  zoom: .75;
+  width: min(75%, 574px);
+  padding: 4px;
+  gap: 3px;
+  background: linear-gradient(#644435, #3a2927);
+  border: 2px solid #daa751;
+  border-radius: 6px;
+  box-shadow: 0 0 0 2px #191d23, inset 0 2px #ffdb813b, inset 0 -3px #221619;
+}
+.skill {
+  --accent: #98efba;
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: 1fr;
+  justify-items: center;
+  gap: 1px;
+  padding: 2px;
+  color: #ffedc6;
+  background: linear-gradient(#275349, #122729);
+  border: 1px solid #71907b;
+  border-radius: 4px;
+  box-shadow: 0 0 0 1px #161d21, inset 0 2px #ffffff17;
+  font: bold 12px/1.2 system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+  cursor: help;
+}
+.skill canvas { width: 24px; grid-area: 1 / 1; margin-left: 12px; filter: drop-shadow(0 2px #051a22); }
+#skills :is(#basic, #evade) canvas { justify-self: end; margin-right: 2px; }
+.skill kbd {
+  grid-area: 1 / 1;
+  align-self: start;
+  justify-self: start;
+  z-index: 1;
+  min-width: 18px;
+  padding: 2px 3px;
+  background: #ffdc89;
+  color: #352923;
+  font: bold 12px/1 system-ui;
+  border: 1px solid #ecb45b;
+  border-radius: 3px;
+  box-shadow: 0 2px #7e5033;
+}
+.skill span { color: var(--accent); }
+.skill i {
+  width: 88%;
+  height: 4px;
+  margin-top: 1px;
+  background: linear-gradient(to right, var(--accent) var(--fill), #0b191e var(--fill));
+  outline: 1px solid #0e1719;
+}
+.skill[data-mode="wait"], .skill[data-mode="locked"] { --accent: #ffe0a6; background: #212d32; border-color: #576265; }
+.skill:is([data-mode="wait"], [data-mode="locked"]) canvas { filter: grayscale(.8); opacity: .52; }
+.skill[data-mode="charge"] { --accent: #dfbaff; background: linear-gradient(#463960,#26263e); border-color: #a680c2; }
+#spirit[data-mode="charge"] { --accent: #87e6ff; background: linear-gradient(#21576b,#182f42); border-color: #65a8bb; }
+.skill[data-mode="active"], :is(#ultimate,#spirit)[data-mode="ready"] {
+  --accent: #ffe98b;
+  background: linear-gradient(#836133, #463129);
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px #d99036, 0 0 9px #ffb94677;
+}
+.skill small {
+  zoom: 1.333333;
+  position: absolute;
+  display: none;
+  left: 50%;
+  transform: translateX(-50%);
+  bottom: calc(100% + 10px);
+  width: min(330px, 96%);
+  padding: 10px 13px;
+  background: #142e2bf7;
+  border: 2px solid var(--gold);
+  border-radius: 5px;
+  box-shadow: 0 3px 0 2px #122023;
+  font: 14px/1.4 "Trebuchet MS", system-ui, sans-serif;
+  pointer-events: none;
+  z-index: 2;
+}
+.skill:is(:hover, :focus-visible) { outline: 2px solid #ffdf8e; }
+.skill:hover small, #skills:not(:hover) .skill:focus-visible small { display: block; }
+#defend.shielded[data-mode="wait"] { border-color: #88dfff; background: #194867; }
+#defend.shielded[data-mode="wait"] canvas { opacity: 1; filter: none; }
+#evade b::after { content: " ◆◆"; color: #96ffeb; font-size: .8em; }
+#evade[data-charges="1"] b::after { content: " ◆◇"; }
+#evade[data-charges="0"] b::after { content: " ◇◇"; }
+footer:has(#skills:not([hidden])) :is(#rescue, #roll) { position: absolute; bottom: calc(100% + 10px); top: auto; }
+footer:has(#skills:not([hidden])) #roll { right: 0; }
+footer:has(#skills:not([hidden])) #rescue { left: 50%; }
+@media (max-width: 1050px), (max-height: 640px) {
+  .skill { font-size: 11px; }
+  .skill canvas { width: 20px; }
+  .skill kbd { font-size: 10px; min-width: 14px; padding: 2px; }
+}
+@media (max-width: 830px) {
+  footer:has(#skills:not([hidden])) { grid-template-columns: 1fr; justify-items: center; gap: 9px; }
+  footer:has(#skills:not([hidden])) #chat { grid-row: 3; max-width: 420px; }
+  #skills { grid-row: 2; }
+  #skills .skill { padding: 1px 0; }
+  footer:has(#skills:not([hidden])) #messages { max-height: 52px; }
+  body:has(.gate.nearExit) #chat:not(:focus-within) #messages { display: none; }
+  footer:has(#skills:not([hidden])) #practicePanel { padding: 6px; font-size: 12px; }
+  #practiceHint { margin: 3px 0; }
+}
+@media (max-width: 600px) {
+  body:has(#skills:not([hidden])) #chart { display: none; }
+  body:has(#skills:not([hidden])) #allies { margin-top: 100px; }
+}
+@media (max-width: 510px) {
+  #skills { gap: 2px; padding: 3px; }
+  .skill { font-size: 10px; }
+  .skill b, .skill span { text-align: center; overflow-wrap: anywhere; min-width: 0; }
+  .skill canvas { width: 20px; }
+  #boss strong::before, #boss strong::after { content: none; }
+  #skills { display: grid; grid-template-columns: repeat(3, 1fr); }
+  #skills:has(#spirit:not([hidden])) { grid-template-columns: repeat(4, 1fr); }
+  #skills .skill { grid-template-columns: auto 1fr; align-items: center; gap: 1px; }
+  #skills .skill kbd { justify-self: center; }
+  #skills .skill canvas, #skills :is(#basic, #evade) canvas { grid-area: 2 / 1; margin: 0; justify-self: center; width: 16px; }
+  #skills .skill i { grid-column: 1 / -1; }
+  #skills:has(#spirit:not([hidden])) #evade { grid-column: span 2; }
+  body:has(#skills:not([hidden])) #partyButton { font-size: 10px; padding-inline: 2px; }
+}
+@media (max-width: 830px) and (max-height: 560px) {
+  footer:has(#skills:not([hidden])) #chat:not(:focus-within) #messages { display: none; }
+  footer:has(#skills:not([hidden])) #practicePanel small { display: none; }
+  footer:has(#skills:not([hidden])) #practiceTitle { font-size: 14px; }
+  footer:has(#skills:not([hidden])) { gap: 4px; }
+  footer:has(#skills:not([hidden])) #practicePanel { width: 100%; padding: 3px; }
+  #practicePanel button { padding: 2px; margin-top: 1px; }
+  #practicePanel div { float: right; }
+  #practiceHint { display: inline; margin-left: 4px; }
+  #boss .bar { margin: 1px 0; }
+  #boss :is(strong, #phase, #dangerCue, #staggerCue, #comboCue) { font-size: 11px; line-height: 1.1; }
 }

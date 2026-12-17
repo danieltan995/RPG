@@ -1,7 +1,7 @@
 import { choices, describe, enhanced, enhanceCost, levelCap, levelHP, nextLevel, rankLimit, salvageValue,
   setCounts, sets, skillDamage, slots, stats, type Item, type Profile, type Roll, type RollResult } from "./rewards.ts";
-import { heroSprite, itemIcon } from "./art.ts";
-import { ultimateBonus, attackBonus, weapons, type Hero } from "./world.ts";
+import { heroSprite, itemIcon, portrait } from "./art.ts";
+import { appearanceFor, origins, ultimateBonus, attackBonus, weapons, type Hero } from "./world.ts";
 
 const inventory = document.querySelector<HTMLDialogElement>("#inventory")!;
 const bag = document.querySelector<HTMLButtonElement>("#bag")!;
@@ -38,13 +38,20 @@ function itemRow(item: Item) {
 
 function showEquipment(profile: Profile, gearButton: (item: Item) => HTMLButtonElement) {
   for (const button of weaponButtons) button.setAttribute("aria-pressed", String(button.id === profile.weapon));
-  document.getElementById("weaponHint")!.textContent = profile.weapon === "daggers"
-    ? "Click: Slash / Shadow Riposte · 1: Flurry · 2: Shadow Step behind the Guardian and empower your next attack · 3: Siphon Strike heals 12 HP on a Guardian hit (12s) · 4: Thousand Shadows at full charge"
-    : "Click: Bolt / Spirit Beam · 1: Burst · 2: Arcane Barrier halves nearby damage for 4s · 3: Healing Bloom restores 15 HP to you and nearby allies (20s) · 4: Celestial Downpour at full charge";
+  const kit = weapons[profile.weapon];
+  const defense = {
+    magic: "Arcane Barrier halves nearby damage for 4s",
+    daggers: "Shadow Step behind the Guardian and empower your next attack",
+    bow: "Focus restores one dodge and empowers your next hit",
+    sword: "Guard draws the Guardian's chase and halves nearby damage for 3s"
+  }[profile.weapon];
+  const healing = "radius" in kit.sustain ? "for you and nearby allies" : "on a Guardian hit";
+  document.getElementById("weaponHint")!.textContent =
+    `Click: ${kit.bolt.name} / ${kit.counter.name} · 1: ${kit.burst.name} · 2: ${defense} · 3: ${kit.sustain.name} heals ${kit.sustain.heal} HP ${healing} · 4: ${kit.ultimate.name} at full charge`;
   const loadout = document.getElementById("loadout")!;
   const model = document.getElementById("model")!;
   model.classList.toggle("daggers", profile.weapon === "daggers");
-  model.replaceChildren(heroSprite(profile.cloak, profile.weapon, profile.equipped));
+  model.replaceChildren(heroSprite(profile.cloak, profile.weapon, profile.equipped, appearanceFor(profile.origin, profile.species)));
   loadout.replaceChildren(model);
   for (const slot of slots) {
     const holder = document.createElement("div");
@@ -102,7 +109,7 @@ function showStats(profile: Profile) {
   );
   document.getElementById("statsHint")!.textContent = profile.weapon === "daggers"
     ? "Flurry totals all 3 hits. Each strike gains half your gear power and stance bonuses, rounded up."
-    : "Base includes your level bonus. Stagger doubles spell damage.";
+    : "Base includes your level bonus. Stagger doubles damage.";
   const effects = {
     Guardian: ["+30 HP", "10% damage reduction", "2s shield on perfect dodge"],
     Whisperwood: ["+10% skill 1 damage", "15% shorter skill 1 cooldown", "Burst explodes for +50% damage"],
@@ -127,6 +134,19 @@ export function setupBag(send: (message: object) => void, stop: () => void) {
   let page = 0;
   let selected: string | undefined;
   let current: Profile;
+  const originButtons = origins.map(origin => {
+    const button = document.createElement("button");
+    const icon = document.createElement("canvas");
+    icon.width = 19;
+    icon.height = 16;
+    icon.setAttribute("aria-hidden", "true");
+    button.append(icon, origin);
+    button.onclick = () => {
+      if (origin !== current.origin) send({ type: "origin", origin });
+    };
+    document.getElementById("origins")!.append(button);
+    return { origin, button, icon };
+  });
   const dicePanel = document.getElementById("diceResult")!;
   const diceFace = document.getElementById("diceFace")!;
   const diceWinner = document.getElementById("diceWinner")!;
@@ -312,6 +332,10 @@ export function setupBag(send: (message: object) => void, stop: () => void) {
       fill.nextElementSibling!.textContent = level === levelCap ? "Max level" : `${xp} / ${max} XP`;
     }
     showStats(profile);
+    for (const { origin, button, icon } of originButtons) {
+      portrait(icon, appearanceFor(origin, profile.species));
+      button.setAttribute("aria-pressed", String(origin === profile.origin));
+    }
     document.getElementById("bagCount")!.textContent = `Guardian finds · ${profile.bag.length}`;
     if (profile.bag.length !== current?.bag.length) {
       selected = undefined;
@@ -335,6 +359,7 @@ export function setupBag(send: (message: object) => void, stop: () => void) {
       combat = active;
       if (active) inventory.close();
       for (const button of weaponButtons) button.disabled = active;
+      for (const { button } of originButtons) button.disabled = active;
       if (current) {
         showEquipment(current, gearButton);
         showPage(page);

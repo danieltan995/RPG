@@ -1,7 +1,10 @@
 import { aura, bolts, creatures, ground, heroSprite, objects, person, portrait } from "./art.ts";
-import { abilityEffect, drawArena, hazardHint, modifierHint } from "./arenaArt.ts";
-import { meter as ultimateMeter, rechargeTicks } from "./balance/player.ts";
-import { clearing, cloaks, distance, gates, heroes, inClearing, isCloak, maribel, meleeRange, mossprout, playerLimit, reconnectSeconds, sameParty, starterCloak, talkRange, threatened, tickRate, weapons, type CombatCue, type Damage, type Hero, type Point, type Update } from "./world.ts";
+import { abilityEffect, drawArena, hazardHint, modifierHint, rally, skillImpact } from "./arenaArt.ts";
+import { meter as ultimateMeter } from "./balance/player.ts";
+import { updateSkills } from "./combatHud.ts";
+import { animalSpecies, appearanceFor, atDungeonExit, clearing, cloaks, distance, dungeonExit, gates, heroes, inClearing,
+  isCloak, isOrigin, isSpecies, isWeapon, maribel, meleeRange, mossprout, origins, playerLimit, reconnectSeconds,
+  sameParty, starterCloak, talkRange, threatened, tickRate, weapons, type CombatCue, type Damage, type Hero, type Point, type SkillImpact, type Update } from "./world.ts";
 import type { EncounterState, Fighter, Score, Skill } from "./encounter.ts";
 import { setupBag } from "./bag.ts";
 import { setupSocial } from "./social.ts";
@@ -19,6 +22,9 @@ const modes = lesson.querySelectorAll<HTMLButtonElement>("[data-mode]");
 const results = document.getElementById("results")!;
 const defeat = document.querySelector<HTMLDialogElement>("#defeat")!;
 const respawnButton = document.querySelector<HTMLButtonElement>("#respawn")!;
+const exitDungeon = document.querySelector<HTMLDialogElement>("#exitDungeon")!;
+const exitHint = document.getElementById("exitHint")!;
+const confirmExit = document.querySelector<HTMLButtonElement>("#confirmExit")!;
 const dangerCue = document.getElementById("dangerCue")!;
 const staggerCue = document.getElementById("staggerCue")!;
 const practicePanel = document.getElementById("practicePanel")!;
@@ -26,7 +32,6 @@ const practiceChoices = lesson.querySelectorAll<HTMLButtonElement>("[data-lesson
 const simpleEffects = document.querySelector<HTMLInputElement>("#simpleEffects")!;
 const ownNumbers = document.querySelector<HTMLInputElement>("#ownNumbers")!;
 const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
-const spirit = document.getElementById("spirit")!;
 const comboCue = document.getElementById("comboCue")!;
 const boss = document.querySelector<HTMLElement>("#boss")!;
 const bossName = boss.querySelector("strong")!;
@@ -89,15 +94,23 @@ const account = document.querySelector<HTMLFormElement>("#account")!;
 const username = document.querySelector<HTMLInputElement>("#username")!;
 const password = document.querySelector<HTMLInputElement>("#password")!;
 const customize = document.getElementById("customize")!;
+const originChoice = document.querySelector<HTMLSelectElement>("#origin")!;
+const speciesChoice = document.querySelector<HTMLSelectElement>("#species")!;
+for (const origin of origins) originChoice.add(new Option(origin, origin));
+for (const species of animalSpecies) speciesChoice.add(new Option(species, species));
 const cloak = document.querySelector<HTMLSelectElement>("#cloak")!;
 const starter = document.querySelector<HTMLSelectElement>("#starter")!;
 for (const color of Object.keys(cloaks)) cloak.add(new Option(color, color));
 function preview() {
   if (!isCloak(cloak.value)) throw new Error("Unknown cloak color.");
-  const sprite = heroSprite(cloak.value, starter.value === "daggers" ? "daggers" : "magic");
+  if (!isWeapon(starter.value)) throw new Error("Unknown weapon.");
+  const origin = originChoice.value, species = speciesChoice.value;
+  if (!isOrigin(origin) || !isSpecies(species)) throw new Error("Invalid character origin or species.");
+  document.getElementById("speciesChoice")!.hidden = origin !== "Animal Folk";
+  const sprite = heroSprite(cloak.value, starter.value, {}, appearanceFor(origin, species));
   document.getElementById("preview")!.replaceChildren(sprite);
 }
-cloak.onchange = starter.onchange = preview;
+originChoice.onchange = speciesChoice.onchange = cloak.onchange = starter.onchange = preview;
 const switchAccount = document.getElementById("switchAccount")!;
 const signOut = document.getElementById("signOut")!;
 function showAccount(register: boolean) {
@@ -110,7 +123,7 @@ function showAccount(register: boolean) {
   password.autocomplete = register ? "new-password" : "current-password";
   account.querySelector("button")!.textContent = register ? "Create account and play" : "Sign in";
   switchAccount.textContent = register ? "Already registered? Sign in" : "Create account";
-  availability.textContent = register ? "Your nickname will appear above your fox and in chat." : "Sign in to play your own fox.";
+  availability.textContent = register ? "Your nickname will appear above your character and in chat." : "Sign in to play your character.";
   username.focus();
 }
 switchAccount.onclick = () => showAccount(!!customize.hidden);
@@ -126,7 +139,10 @@ account.onsubmit = event => {
   }
   account.inert = true;
   availability.textContent = register ? "Creating account…" : "Signing in…";
-  const action = register ? { type: "register", cloak: cloak.value, weapon: starter.value } : { type: "login" };
+  const action = register ? {
+    type: "register", cloak: cloak.value, weapon: starter.value, origin: originChoice.value,
+    ...(originChoice.value === "Animal Folk" ? { species: speciesChoice.value } : {})
+  } : { type: "login" };
   send({ ...action, username: username.value, password: password.value, reconnect: true });
   password.value = "";
 };
@@ -194,17 +210,24 @@ respawnButton.onclick = () => {
   respawnButton.disabled = true;
   send({ type: "checkpoint" });
 };
+document.getElementById("stayDungeon")!.onclick = () => exitDungeon.close();
+confirmExit.onclick = () => {
+  confirmExit.disabled = true;
+  send({ type: "exitDungeon" });
+};
 
-function showEncounter(me: Fighter) {
+function showEncounter(me: Fighter, actors: Fighter[]) {
   const arena = inClearing(me);
   const practice = encounter.practice;
+  const nearExit = !!me.hp && !practice && atDungeonExit(me);
+  if (!nearExit && exitDungeon.open) exitDungeon.close();
   practicePanel.hidden = !practice;
   if (practice) {
     const instructions = {
       dodge: "Wait for the punch circle to nearly fill, then press Space. A confirmed DODGED completes the lesson.",
       roots: "Move out of the amber circle, dodge the roots, or attack your roots if caught.",
       share: "Gather at least two party members inside the purple circle before it fills.",
-      combo: "After a friend's Magic Burst, use 1. Or follow three dagger hits with a left click. Either weapon pairing works."
+      combo: "After a friend's ranged special, use 1. Or follow three melee hits with a left click. Any weapon pairing works."
     };
     document.getElementById("practiceTitle")!.textContent = `Practice: ${practice.lesson}${practice.passed ? " · Complete!" : ""}`;
     document.getElementById("practiceHint")!.textContent = practice.passed ? "Well done! Repeat the lesson or end practice to return to the trail." :
@@ -225,10 +248,6 @@ function showEncounter(me: Fighter) {
   staggerCue.textContent = staggered ? `STANCE BROKEN · ${(encounter.remaining / tickRate).toFixed(1)}s · Use 1 together!` :
     almostBroken ? "Stance almost broken · Coordinate skill 1!" :
     `ROOTS EXPOSED · ${(encounter.opening / tickRate).toFixed(1)}s · +50% stance damage`;
-  if (arenaView !== arena) {
-    arenaView = arena;
-    resize();
-  }
   if (me.defeated) {
     if (!defeat.open) {
       stop();
@@ -248,11 +267,17 @@ function showEncounter(me: Fighter) {
   const woods = me.map === "forest";
   gear.setCombat(arena && encounter.phase !== "rest");
   innkeeper.hidden = woods;
-  sprout.hidden = !woods;
-  gate.hidden = arena;
+  sprout.hidden = !woods || arena;
+  gate.hidden = arena && (!!practice || !me.hp);
+  gate.classList.toggle("nearExit", nearExit);
+  if (arena) gate.textContent = nearExit ? "[T] Exit Dungeon" : "← Dungeon exit";
   boss.hidden = health.hidden = document.getElementById("skills")!.hidden = !arena;
   locationPanel.hidden = document.getElementById("controls")!.hidden = document.getElementById("task")!.hidden = arena;
   canvas.classList.toggle("fighting", arena);
+  if (arenaView !== arena) {
+    arenaView = arena;
+    resize();
+  }
   document.getElementById("sky")!.classList.toggle("wounded", !!me.hurt);
   if (!arena) {
     locationPanel.querySelector(".title")!.textContent = woods ? "Whisperwood" : "Evervale";
@@ -270,6 +295,8 @@ function showEncounter(me: Fighter) {
     return;
   }
   health.textContent = `HP ${me.hp}/${me.stats.maxHP}${me.rescueSpent ? " · No rescue" : ""}`;
+  health.style.setProperty("--hp", `${100 * me.hp / me.stats.maxHP}%`);
+  health.classList.toggle("low", me.hp <= me.stats.maxHP * .3);
   const size = encounter.groupSize;
   const group = size > 1 ? ` · ${size === 2 ? "Duo" : `${size} players`}` : "";
   const mode = practice ? "Practice Guardian · No rewards" : encounter.difficulty === "Normal" ? "Forest Guardian" : `${encounter.difficulty} Guardian`;
@@ -278,8 +305,7 @@ function showEncounter(me: Fighter) {
   meter("life", encounter.vulnerability ? `+${encounter.vulnerability}% DMG · HP` : "HP", encounter.hp, encounter.maxHP);
   meter("stance", "Stance", encounter.stance, encounter.maxStance);
   const seconds = (ticks: number) => `${Math.ceil(ticks / tickRate)}s`;
-  const kit = weapons[me.weapon];
-  const melee = me.weapon === "daggers";
+  const melee = weapons[me.weapon].melee;
   const outOfReach = melee && distance(me, encounter.guardian) > meleeRange;
   const hint = outOfReach ? "Move inside the dashed ring!" : "Aim for the glowing heart";
   const slam = encounter.attack === "slam";
@@ -295,7 +321,7 @@ function showEncounter(me: Fighter) {
     warning: `Giant root slam · ${seconds(encounter.remaining)} · Move or stagger!`,
     impact: encounter.combo === 1 ? "Move again!" : encounter.combo ? "Double slam!" : slam ? "Giant root slam!" : "Quick slam!",
     recover: hint, stagger: outOfReach ? hint : "Staggered · Double damage!",
-    rest: `Victory! Wakes in ${seconds(encounter.remaining)}`
+    rest: `Victory! T at south exit or fight again in ${seconds(encounter.remaining)}`
   };
   const text = practice?.passed ? "Lesson complete · Repeat or end practice" :
     practice && encounter.phase === "recover" && practice.lesson !== "combo"
@@ -304,27 +330,7 @@ function showEncounter(me: Fighter) {
   if (phase.textContent !== text) phase.textContent = text;
   phase.classList.toggle("danger", ["warning", "swing", "snare", "windup", "share"].includes(encounter.phase));
   phase.classList.toggle("charged", slam && encounter.phase === "warning");
-  const basic = document.getElementById("basic")!;
-  basic.textContent = me.counter ? `Counter ${(me.counter / tickRate).toFixed(1)}s` : outOfReach ? "Get closer" : kit.bolt.name;
-  basic.classList.toggle("ready", !!me.counter);
-  document.getElementById("burst")!.textContent = me.burst ? seconds(me.burst) : kit.burst.name;
-  document.getElementById("defend")!.textContent = me.defense ? seconds(me.defense) : melee ? "Step" : "Barrier";
-  document.getElementById("sustain")!.textContent = me.sustain ? seconds(me.sustain) : kit.sustain.name;
-  const ultimate = document.getElementById("ultimate")!;
-  const ready = me.energy >= ultimateMeter.full;
-  ultimate.classList.toggle("ready", ready && !practice);
-  ultimate.textContent = practice ? "Practice" : ready ? kit.ultimate.name :
-    `Ult ${Math.floor(me.energy * 100 / ultimateMeter.full)}%`;
-  ultimate.title = kit.ultimate.name;
-  spirit.hidden = !me.leader;
-  spirit.classList.toggle("ready", me.spirit >= 100 || !!me.link);
-  spirit.querySelector("span")!.textContent = me.link ? `Linked ${seconds(me.link)}` : `Spirit ${me.spirit}%`;
-  document.getElementById("evade")!.classList.toggle("dodging", !!me.dodge);
-  document.getElementById("dodge")!.textContent = me.dodge ? "DODGING · Safe" :
-    `Dodge ×${me.charges}${me.recharge ? ` · +1 in ${seconds(me.recharge)}` : ""}`;
-  const charge = document.querySelector<HTMLProgressElement>("#dodgeCharge")!;
-  charge.max = rechargeTicks;
-  charge.value = rechargeTicks - me.recharge;
+  updateSkills(me, encounter, actors);
 }
 
 async function changeMap() {
@@ -369,7 +375,8 @@ function setState(actors: Fighter[]) {
     if (previous) {
       if (actor.name === self && !actor.hp && previous.target.hp) stop();
       if (actor.name === self && previous.target.reviving && !actor.reviving) holdingT = false;
-      if (previous.target.map !== actor.map || (actor.name === self && traveling)) {
+      if (previous.target.map !== actor.map || (actor.name === self && traveling) ||
+          (inClearing(previous.target) && !inClearing(actor))) {
         previous.x = actor.x;
         previous.y = actor.y;
       }
@@ -398,7 +405,7 @@ function setState(actors: Fighter[]) {
     view.tag.hidden = actor.map !== map;
     if (view.tag.hidden) view.bubble.hidden = true;
     view.stabs = encounter.slashes.filter(s => s.owner === actor.name && s.age > 0).sort((a, b) => a.age - b.age);
-    if (actor.name === self) showEncounter(actor);
+    if (actor.name === self) showEncounter(actor, actors);
   }
   const partners = actors.filter(a => a !== me && sameParty(me, a) && a.hp && !a.disconnected);
   const marked = partners.find(a => a.mark), exposed = partners.find(a => a.exposed === 3);
@@ -412,11 +419,15 @@ function setState(actors: Fighter[]) {
 }
 const timers = new Map<Hero, number>();
 const numbers: (Point & { element: HTMLElement; start: number })[] = [];
+const impacts: { hit: Damage; effect: SkillImpact; start: number }[] = [];
 let lane = 0;
 function damage(hits: Damage[]) {
   const local = players.get(self);
   if (!local || !inClearing(local.target)) return;
   for (const hit of hits) {
+    if (hit.effect && (!simpleEffects.checked || hit.source === self)) {
+      impacts.push({ hit, effect: hit.effect, start: performance.now() });
+    }
     if (ownNumbers.checked && hit.source !== self) continue;
     const text = hit.incoming ? `−${hit.amount}` : `${hit.critical ? "CRIT " : ""}${hit.amount}`;
     const element = tag(text, `damage ${hit.incoming ? "taken" : hit.critical ? "critical" : ""}`);
@@ -459,15 +470,15 @@ function onMessage(event: MessageEvent) {
       picker.querySelector(".subtitle")!.textContent = "Evervale · Local playtest";
       pickerTitle.textContent = "Choose your adventurer";
       characters.hidden = document.getElementById("localHint")!.hidden = false;
-      for (const { name, level, weapon, inUse } of message.characters) {
+      for (const { name, level, weapon, appearance, inUse } of message.characters) {
         const { button, status } = cards.get(name)!;
         button.querySelector("canvas")?.remove();
-        button.prepend(heroSprite(starterCloak(name), weapon));
+        button.prepend(heroSprite(starterCloak(name), weapon, {}, appearance));
         button.disabled = inUse;
         status.textContent = `${weapons[weapon].name}\nLv. ${level} · ${inUse ? "In use" : "Available"}`;
       }
       availability.textContent = message.characters.every(c => c.inUse)
-        ? "Both are playing. Waiting for a free character…" : "Select a fox to continue their adventure.";
+        ? "Both are playing. Waiting for a free character…" : "Select a character to continue their adventure.";
       break;
     case "welcome":
       resume = message.resume;
@@ -494,6 +505,7 @@ function onMessage(event: MessageEvent) {
       break;
     case "progress":
       document.getElementById("portrait")!.style.background = cloaks[message.profile.cloak].dark;
+      portrait(document.querySelector<HTMLCanvasElement>("#fox")!, appearanceFor(message.profile.origin, message.profile.species));
       gear.update(self, message.profile, message.roll, message.notice);
       if (message.notice) chat("Rewards", message.notice);
       break;
@@ -527,6 +539,9 @@ function onMessage(event: MessageEvent) {
         account.inert = false;
         availability.textContent = message.text;
         if (!account.hidden) password.focus();
+      } else if (exitDungeon.open) {
+        exitHint.textContent = message.text;
+        confirmExit.disabled = false;
       } else if (lesson.open) arenaHint.textContent = message.text;
       else if (gear.inventory.open) document.getElementById("equipHint")!.textContent = message.text;
       else chat("Town", message.text);
@@ -552,6 +567,7 @@ function offline(event: CloseEvent) {
   picker.close();
   story.close();
   lesson.close();
+  exitDungeon.close();
   gear.inventory.close();
   social.dialog.close();
   defeat.close();
@@ -657,6 +673,14 @@ window.addEventListener("keydown", event => {
     return;
   }
   if (event.repeat || !self || traveling || defeat.open) return;
+  if (exitDungeon.open) {
+    if (event.code === "KeyT") confirmExit.click();
+    if (event.code === "Escape") {
+      event.preventDefault();
+      exitDungeon.close();
+    }
+    return;
+  }
   if (social.dialog.open) {
     if (event.code === "KeyP") social.dialog.close();
     return;
@@ -697,6 +721,14 @@ window.addEventListener("keydown", event => {
       send({ type: "revive", target: target.name });
       return;
     }
+    const me = players.get(self)?.target;
+    if (me?.hp && !encounter.practice && atDungeonExit(me)) {
+      stop();
+      confirmExit.disabled = false;
+      exitHint.textContent = "Combat continues while you decide.";
+      exitDungeon.showModal();
+      return;
+    }
     const dialog = nearby();
     if (!dialog) return;
     stop();
@@ -717,12 +749,19 @@ window.addEventListener("pagehide", () => {
 });
 window.addEventListener("pageshow", event => { if (event.persisted) location.reload(); });
 
+let arenaTop = 0;
 function resize() {
+  // Reserve screen pixels for the HUD and world units for the Guardian's upper body.
+  const header = innerHeight <= 560 ? 116 : 142;
+  const compact = innerWidth <= 830;
+  const skillSpace = innerWidth <= 510 ? 140 : compact ? 119 : 85;
+  const footer = skillSpace + (compact && !practicePanel.hidden ? practicePanel.offsetHeight + 6 : 0);
   const zoom = arenaView ? Math.min(innerWidth / (2 * clearing.width + 70),
-    innerHeight / (clearing.entrance - clearing.north + 190)) :
+    Math.max(100, innerHeight - header - footer) / (clearing.entrance - clearing.north + 80)) :
     Math.max(innerWidth / 740, innerHeight / 460, Math.min(innerWidth / 572, innerHeight / 332), 1);
   canvas.width = Math.round(innerWidth / zoom);
   canvas.height = Math.round(innerHeight / zoom);
+  arenaTop = (header - footer) / (2 * zoom) - (clearing.north + clearing.entrance) / 2 + 22;
   ctx.imageSmoothingEnabled = false;
 }
 window.addEventListener("resize", resize);
@@ -749,8 +788,8 @@ function frame(now: number) {
   const map = local?.target.map ?? "town";
   const approach = map === "forest" ? Math.min(1, Math.max(0, (focus.y + 228) / (clearing.entrance + 228))) : 0;
   left = Math.round(canvas.width / 2 - focus.x * (1 - approach));
-  top = Math.round(canvas.height / 2 + (18 - focus.y) * (1 - approach) -
-    ((clearing.north + clearing.entrance) / 2 + 12) * approach);
+  const clearingTop = arenaView ? arenaTop : -(clearing.north + clearing.entrance) / 2 - 12;
+  top = Math.round(canvas.height / 2 + (18 - focus.y) * (1 - approach) + clearingTop * approach);
   function label(element: HTMLElement, p: Point, lift: number) {
     element.style.left = `${(left + p.x) * 100 / canvas.width}%`;
     element.style.top = `${(top + p.y - lift) * 100 / canvas.height}%`;
@@ -762,8 +801,9 @@ function frame(now: number) {
     p.target.map === map && p.y < encounter.guardian.y && p.y > encounter.guardian.y - 80 &&
     Math.abs(p.x - encounter.guardian.x) < 52);
   const draw = map === "town" ? objects(ctx, focus, now)
-    : creatures(ctx, encounter, now, local?.target.weapon === "daggers" && inClearing(local.target), obscuring, local?.target, reducedMotion.matches);
-  label(gate, gates[map], map === "town" ? 43 : -36);
+    : creatures(ctx, encounter, now, !!local && weapons[local.target.weapon].melee && inClearing(local.target), obscuring, local?.target, reducedMotion.matches);
+  if (arenaView) label(gate, dungeonExit, 0);
+  else label(gate, gates[map], map === "town" ? 43 : -36);
   label(sprout, mossprout, distance(focus, mossprout) < 38 ? 58 : 35);
   if (map === "town") draw.push({ y: maribel.y, paint: () => person(ctx, maribel.x, maribel.y, "Maribel", now, false, { x: 0, y: 1 }) });
   label(innkeeper, maribel, 54);
@@ -782,6 +822,9 @@ function frame(now: number) {
       ctx.restore();
     }
     const simplify = simpleEffects.checked && name !== self;
+    if (!simplify && p.target.weapon === "sword" && p.target.casting?.bloom) {
+      rally(ctx, p, p.target.casting.age, reducedMotion.matches);
+    }
     if ((p.target.ultimate || p.target.riposte) && !simplify) abilityEffect(ctx, p, p.target, encounter.guardian, reducedMotion.matches);
     if (p.target.barrier || p.target.shadow || p.target.perfect || p.target.dodge) aura(ctx, p, p.target, now, p.face);
     if (local?.target.link && p !== local && p.target.link && sameParty(local.target, p.target)) {
@@ -809,18 +852,28 @@ function frame(now: number) {
         ctx.ellipse(p.x, p.y - 15, 18, 23, 0, 0, Math.PI * 2);
         ctx.stroke();
       }
-      person(ctx, p.x, p.y, p.target.cloak, now, !!(p.target.dx || p.target.dy) && !p.target.root, p.face, p.target.weapon,
+      person(ctx, p.x, p.y, p.target.cloak, now, !!(p.target.dx || p.target.dy) && !p.target.root, p.face, p.target.weapon, p.target.appearance,
         simplify ? [] : p.stabs, simplify ? null : p.target.casting, p.target,
-        !simplify && !reducedMotion.matches ? p.target.ultimate?.age ?? p.target.riposte : 0);
+        !simplify && !reducedMotion.matches ? p.target.ultimate?.age ?? p.target.riposte : 0, reducedMotion.matches);
       ctx.restore();
     } });
-    const lift = !p.target.hp ? 20 : p.target.weapon === "daggers" && inClearing(p.target) ? 52 : 38;
-    label(p.tag, p, lift);
+    const lift = !p.target.hp ? 20 : weapons[p.target.weapon].melee && inClearing(p.target) ? 52 : 38;
+    const below = arenaView && p.y >= encounter.guardian.y && p.y - encounter.guardian.y < lift + 70 &&
+      Math.abs(p.x - encounter.guardian.x) < 100;
+    p.tag.classList.toggle("below", below);
+    label(p.tag, p, below ? -12 : lift);
     if (!p.bubble.hidden) label(p.bubble, p, lift + 3 + 28 * canvas.height / innerHeight);
   }
   draw.sort((a, b) => a.y - b.y);
   for (const part of draw) part.paint();
-  if (map === "forest") bolts(ctx, encounter, simpleEffects.checked ? self : undefined);
+  if (map === "forest") bolts(ctx, encounter, simpleEffects.checked ? self : undefined, reducedMotion.matches);
+  for (let i = impacts.length - 1; i >= 0; i--) {
+    const { hit, effect, start } = impacts[i]!;
+    const caster = players.get(hit.source);
+    const age = Math.max(0, now - start) / (effect.kind === "verdant" ? 540 : 320);
+    if (age >= 1 || !arenaView || !caster || !inClearing(caster.target)) impacts.splice(i, 1);
+    else skillImpact(ctx, hit, effect, caster, age, reducedMotion.matches);
+  }
   for (let i = numbers.length - 1; i >= 0; i--) {
     const n = numbers[i]!, age = (now - n.start) / (n.element.classList.contains("combat-cue") ? 1400 : 850);
     if (age >= 1 || map !== "forest") {

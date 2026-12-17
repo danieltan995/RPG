@@ -57,10 +57,12 @@ export class Parties {
     }
   }
 
-  act(p: Fighter, action: unknown, target: unknown): string | undefined {
+  act(p: Fighter, action: unknown, target: unknown, privateFight: boolean): string | undefined {
     this.expire(Date.now());
+    const locked = (member: Fighter) => privateFight && member.hp > 0 && inClearing(member);
     if (action === "leave") {
       if (!p.leader) return "You are not in a party.";
+      if (locked(p)) return "Press T at the south exit before leaving the party.";
       this.leave(p);
       return;
     }
@@ -107,6 +109,7 @@ export class Parties {
     }
     if (!sameParty(p, other)) return "That player is not in your party.";
     if (action === "remove") {
+      if (locked(other)) return "A living teammate cannot be removed during a dungeon fight.";
       this.leave(other);
       return;
     }

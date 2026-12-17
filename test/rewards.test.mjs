@@ -12,11 +12,20 @@ test("older saves keep equipment and gain the two different starting styles", ()
   const { Ember, Briar } = progress.profiles;
   delete Ember.weapon;
   delete Briar.weapon;
+  delete Briar.origin;
+  delete Briar.species;
+  delete Ember.origin;
+  delete Ember.species;
+  Ember.appearance = "Rabbit";
   Briar.bag.push({ id: "gem", slot: "focus", name: "Wispheart Focus", rarity: "Rare", power: 3, health: 0, stance: 0 });
   Briar.equipped.focus = "gem";
   const saved = readProgress(JSON.stringify(progress));
   assert.equal(saved.profiles.Ember.weapon, "magic");
   assert.equal(saved.profiles.Briar.weapon, "daggers");
+  assert.equal(saved.profiles.Briar.origin, "Animal Folk");
+  assert.equal(saved.profiles.Briar.species, "Fox");
+  assert.equal(saved.profiles.Ember.origin, "Animal Folk");
+  assert.equal(saved.profiles.Ember.species, "Rabbit");
   assert.equal(stats(saved.profiles.Briar).power, 4);
 });
 

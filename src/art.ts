@@ -1,4 +1,4 @@
-import { barrierRadius, bridgeY, clearing, cloaks, gates, guardianCore, guardianAttacks, meleeRange, mossprout, props, river, rootPrison, shareRadius, shockwave, threatened, waveRadius, weapons, type Cloak, type Hero, type Point, type Prop, type Region, type Weapon } from "./world.ts";
+import { barrierRadius, bridgeY, clearing, cloaks, gates, guardianCore, guardianAttacks, isSpecies, meleeRange, mossprout, props, river, rootPrison, shareRadius, shockwave, threatened, waveRadius, weapons, type Appearance, type Cloak, type Hero, type Point, type Prop, type Region, type Weapon } from "./world.ts";
 import type { EncounterState, Fighter } from "./encounter.ts";
 import type { Item, Profile } from "./rewards.ts";
 
@@ -615,7 +615,7 @@ export function creatures(ctx: CanvasRenderingContext2D, s: EncounterState, time
   const impact = s.phase === "impact";
   const { guardian } = s;
   const { radius, warningTicks } = guardianAttacks.slam;
-  if (s.hp > 0 && s.phase !== "idle" && s.phase !== "rest") {
+  if (s.phase !== "idle") {
     ctx.save();
     ctx.strokeStyle = "#80ffed";
     ctx.shadowColor = "#37ccdc";
@@ -781,7 +781,44 @@ export function creatures(ctx: CanvasRenderingContext2D, s: EncounterState, time
   ];
 }
 
-export function bolts(ctx: CanvasRenderingContext2D, s: EncounterState, owner?: Hero) {
+function leaf(x: number, y: number, side: number) {
+  rect(x - 3, y - 2, 7, 5, "#106749");
+  rect(x - 3, y - 1, 6, 3, "#58ed8b");
+  rect(x, y + side * 2 - 1, 5, 3, "#afff76");
+  rect(x - 2, y, 4, 1, "#efffb0");
+}
+
+function arrow(b: EncounterState["bolts"][number], reduced: boolean) {
+  if (b.strong) {
+    // Long forked gold lance, not a recolored basic arrow.
+    rect(-37, -3, 39, 7, "#ac471b");
+    rect(-44, -2, 46, 5, "#ffb832");
+    rect(-31, -1, 35, 3, "#fffadb");
+    for (const side of [-1, 1]) {
+      rect(-34, side * 6, 19, 2, "#fff497");
+      for (let i = 0; i < 6; i++) {
+        rect(4 - i * 3, side * i * 2 - 2, 5, 5, "#ff8e23");
+        rect(5 - i * 3, side * i * 2 - 1, 4, 3, "#ffffcb");
+      }
+    }
+  } else if (b.siphon) {
+    const phase = reduced ? 0 : b.life * .65;
+    for (let i = 1; i <= 5; i++) {
+      const side = i % 2 ? -1 : 1;
+      leaf(-i * 7, side * (5 + 4 * Math.sin(phase + i)), side);
+    }
+    oval(0, 0, 8, 8, "#135d48");
+    oval(0, 0, 6, 6, "#65f6a6");
+    rect(-4, -1, 9, 3, "#fffed9");
+    rect(-1, -4, 3, 9, "#fffed9");
+  } else {
+    rect(-16, -1, 17, 2, "#ffedbd");
+    rect(-15, -3, 5, 6, "#34b89b");
+    for (let i = 0; i < 5; i++) rect(i, i - 4, 1, 9 - 2 * i, "#e6ffff");
+  }
+}
+
+export function bolts(ctx: CanvasRenderingContext2D, s: EncounterState, owner?: Hero, reduced = false) {
   pen = ctx;
   const core = guardianCore(s.guardian);
   if (s.explosion) {
@@ -793,6 +830,14 @@ export function bolts(ctx: CanvasRenderingContext2D, s: EncounterState, owner?: 
   }
   for (const b of s.bolts) {
     if (owner && b.owner !== owner) continue;
+    if (b.weapon === "bow") {
+      ctx.save();
+      ctx.translate(b.x, b.y);
+      ctx.rotate(Math.atan2(b.dy, b.dx));
+      arrow(b, reduced);
+      ctx.restore();
+      continue;
+    }
     const r = b.strong ? 7 : 4;
     for (let i = 4; i >= 0; i--) {
       oval(b.x - i * b.dx / 3, b.y - i * b.dy / 3, r - i + 1, r - i + 1, b.strong ? "#ffa82ec4" : "#58d9ffe0");
@@ -852,25 +897,81 @@ const palette: Record<string, string> = {
   k: "#392434", d: "#58404a", O: "#c94e26", o: "#fa7929", y: "#ffac37", Y: "#ffdf71",
   W: "#fff9da", w: "#ffd49d", p: "#ffac82"
 };
-function head(ctx: CanvasRenderingContext2D, back: boolean) {
-  foxHead.forEach((line, y) => {
+const headShapes = {
+  Human: [
+    ".......kkkkk.......", "....kkkooyookk.....", "...koyyyyyyyookk...", "..koyyyoooooyyook..",
+    "..kooyoooyooooOOk..", ".kOoooooOoooooOOk..", ".kOooOOPPOooOPoOk..", "..kOOPPPPPPOPPPOk..",
+    ".kpOPPddPPPddPPOpk.", ".kpOPPkkPPPkkPPOpk.", "..kOPPWkPPPkWPPOk..", "...kPppPPPPPppPk...",
+    "...kPPPPPpPPPPPk...", "....kpPPdddPPpk....", ".....kkpppppkk.....", ".......kkkkk......."
+  ],
+  Elf: [
+    ".......kkkkk.......", ".....kkoyyyokk.....", "...kkoyyWWWyyokk...", "..koyyyWWyyyyyyok..",
+    "..koyyooyyyoyyyok..", "..koyoooyyOPooOok..", "k.koyOPOoOPPPPOok.k", "kpkOoPPPOPPPPPookpk",
+    "kPPoPPddPPPddPPoPPk", ".kpoPPkkPPPkkPPopk.", "..koPPWkPPPkWPPok..", "..koPppPPPPPppPok..",
+    "..koPPPPPwPPPPPok..", "..kykpPPdddPPpkyk..", "..kyykkpppppkkyyk..", "...kk..kkkkk..kk..."
+  ],
+  Dwarf: [
+    "......kkkkkkk......", "....kkOoooooOkk....", "...kOoyyyyyyyoOk...", "..kOoyooOOOooyoOk..",
+    ".kOOOOOPPPPPOOOOOk.", ".kOoPPPPPPPPPPPoOk.", ".kOoyyyPPPPPyyyoOk.", ".kOOPPkkPPPkkPPOOk.",
+    "kpOoPPWkpppkWPPoOpk", "kpOoooypPPPpyoooOpk", ".kOoyyypppppyyyoOk.", ".kOyywooyyyoowyyOk.",
+    "..kOOyyoOkOoyyOOk..", "...kOooyyyyyooOk...", "....kkOoyyyoOkk....", "......kkkkkkk......"
+  ],
+  Fox: foxHead,
+  Cat: [
+    ".kk.............kk.", ".kok...........kok.", ".kpok.........kopk.", ".kppokkkkkkkkkoppk.",
+    ".koppooOkOkOoooppk.", ".koooooOkOkOoooook.", ".kooooooOOOooooook.", ".kooooooooooooookk.",
+    "koooWkkoooookkWoook", "koooYkkoooookkYoook", "ddooooowwwwwooooodd", ".koowwwwpppwwwwook.",
+    "ddkwWWWWkkkWWWWkkdd", "..kkwwwwwkwwwwwkk..", "....kkwwwwwwwkk....", "......kkkkkkk......"
+  ],
+  Rabbit: [
+    "...kk.........kk...", "..kWWk.......kWWk..", "..kWpk.......kpWk..", "..kWpk.......kpWk..",
+    "..kWpk.......kpWk..", "..kWpk.kkkkk.kpWk..", "...kWkkWWWWWkkWk...", "...kkWWWWWWWWWkk...",
+    "..kWWWWWWWWWWWWWk..", ".kWWWkkWWWWWkkWWWk.", ".kWWWkkWWWWWkkWWWk.", ".kWppWWWpppWWWppWk.",
+    ".kWWWWWWWkWWWWWWWk.", "..kwwwWWkWkWWwwwk..", "...kkwwwwwwwwwkk...", ".....kkkkkkkkk....."
+  ],
+  Bear: [
+    "...................", "..kkkk.......kkkk..", ".kOooOk.....kOooOk.", "kOoppOokkkkkOoppoOk",
+    "kOoppOoooooooOppoOk", ".kOoooooooooooooOk.", "..koooooooooooook..", ".koooooooooooooook.",
+    ".koookkoooookkoook.", "kOoookkoooookkoooOk", "kOooooowwwwwoooooOk", "kOooowwwkkkwwwoooOk",
+    ".kOoowwwwkwwwwooOk.", "..kOOwwwkwkwwwOOk..", "....kkOOOwwOOkk....", "......kkkkkkk......"
+  ]
+};
+const fur = { Fox: palette.o!, Cat: "#98aaca", Rabbit: "#fff5e6", Bear: "#ba794c" };
+function head(style: Appearance, back: boolean) {
+  const ctx = surface(19, 16);
+  const animal = isSpecies(style);
+  const colors: Record<string, string> = { ...palette, P: "#ffdaab", o: animal ? fur[style] : "#a35233" };
+  if (style === "Human") Object.assign(colors, { O: "#60333a", y: "#e49446" });
+  if (style === "Elf") Object.assign(colors, { O: "#907338", o: "#dbad4e", y: "#ffe68b", P: "#ffe0be", W: "#e7ffce" });
+  if (style === "Dwarf") Object.assign(colors, { O: "#783027", o: "#c45522", y: "#f78732", P: "#ffc394" });
+  if (style === "Cat") Object.assign(colors, { O: "#4d5b7a", w: "#d7e1ef", Y: "#97ffe1" });
+  if (style === "Bear") colors.O = "#87482e";
+  if (style === "Rabbit") Object.assign(colors, { W: fur.Rabbit, w: "#decbd2", O: "#decbd2" });
+  headShapes[style].forEach((line, y) => {
     for (let x = 0; x < line.length; x++) {
       const c = line[x]!;
       if (c === ".") continue;
-      const inside = y >= 8 && x > 2 && x < 16 && y <= 13;
-      ctx.fillStyle = palette[back && inside ? (y < 12 ? "o" : "O") : c]!;
+      const inside = animal ? y >= 8 && x > 2 && x < 16 && y <= 13 :
+        y >= 4 && x >= 4 && x <= 14 && (c !== "k" || (y < 13 && x >= 6 && x <= 12));
+      ctx.fillStyle = colors[back && inside ? (y < 12 ? "o" : "O") : c]!;
       ctx.fillRect(x, y, 1, 1);
     }
   });
+  return ctx.canvas;
 }
-const front = surface(19, 16);
-const rear = surface(19, 16);
-head(front, false);
-head(rear, true);
-export function portrait(canvas: HTMLCanvasElement) {
-  canvas.getContext("2d")!.drawImage(front.canvas, 0, 0);
+function faces(style: Appearance) {
+  return { front: head(style, false), back: head(style, true) };
 }
-export function heroSprite(cloak: Cloak, weapon: Weapon, worn: Profile["equipped"] = {}) {
+const heads = {
+  Human: faces("Human"), Elf: faces("Elf"), Dwarf: faces("Dwarf"),
+  Fox: faces("Fox"), Cat: faces("Cat"), Rabbit: faces("Rabbit"), Bear: faces("Bear")
+};
+export function portrait(canvas: HTMLCanvasElement, style: Appearance = "Fox") {
+  const ctx = canvas.getContext("2d")!;
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  ctx.drawImage(heads[style].front, 0, 0);
+}
+export function heroSprite(cloak: Cloak, weapon: Weapon, worn: Profile["equipped"] = {}, style: Appearance = "Fox") {
   const sprite = surface(40, 42);
   sprite.imageSmoothingEnabled = false;
   if (worn.cape) {
@@ -878,7 +979,7 @@ export function heroSprite(cloak: Cloak, weapon: Weapon, worn: Profile["equipped
     rect(9, 24, 23, 12, "#28665d");
     rect(9, 35, 23, 1, sun);
   }
-  person(sprite, 20, 38, cloak, 0, false, { x: 0, y: 1 }, weapon);
+  person(sprite, 20, 38, cloak, 0, false, { x: 0, y: 1 }, weapon, style);
   if (worn.head) {
     rect(12, 11, 17, 2, sun);
     for (const x of [13, 19, 25]) rect(x, 8, 3, 4, "#b3e75e");
@@ -1008,23 +1109,41 @@ function castMagic(cast: NonNullable<Fighter["casting"]>, sleeve: string) {
   }
 }
 
+function shield(x: number, y: number, trim: string) {
+  for (let i = 0; i < 12; i++) {
+    const r = Math.min(5, 12 - i);
+    rect(x - r, y - 5 + i, 2 * r + 1, 1, trim);
+    if (i > 0 && i < 11) rect(x + 1 - r, y - 5 + i, 2 * r - 1, 1, "#34688a");
+  }
+  rect(x - 1, y - 2, 3, 5, "#ffefa0");
+}
+
 export function aura(ctx: CanvasRenderingContext2D, pos: Point, p: Fighter, time: number, face: Point) {
   ctx.save();
   if (p.barrier) {
+    const guard = p.weapon === "sword";
     ctx.beginPath();
     ctx.arc(pos.x, pos.y, barrierRadius, 0, Math.PI * 2);
-    ctx.fillStyle = "#37c9ff30";
-    ctx.strokeStyle = "#91efff";
+    ctx.fillStyle = guard ? "#ffd2621c" : "#37c9ff30";
+    ctx.strokeStyle = guard ? "#ffe48b" : "#91efff";
     ctx.lineWidth = 2;
     ctx.fill();
     ctx.stroke();
+    if (guard) {
+      pen = ctx;
+      for (let i = 0; i < 6; i++) {
+        const angle = i * Math.PI / 3;
+        const x = pos.x + Math.cos(angle) * barrierRadius, y = pos.y + Math.sin(angle) * barrierRadius;
+        shield(x, y, "#ffdf80");
+      }
+    }
   }
   if (p.shadow || p.dodge) {
     const from = p.shadow ?? { x: pos.x - 28 * p.dash.x, y: pos.y - 28 * p.dash.y };
     for (let i = 1; i <= 3; i++) {
       ctx.globalAlpha = (4 - i) * .18;
       person(ctx, pos.x + (from.x - pos.x) * i / 3, pos.y + (from.y - pos.y) * i / 3,
-        p.shadow ? "Violet" : "Gold", time, true, face, p.weapon);
+        p.shadow ? "Violet" : "Gold", time, true, face, p.weapon, p.appearance);
     }
     if (p.dodge) {
       ctx.globalAlpha = 1;
@@ -1038,14 +1157,88 @@ export function aura(ctx: CanvasRenderingContext2D, pos: Point, p: Fighter, time
   ctx.restore();
 }
 
-export function person(ctx: CanvasRenderingContext2D, x: number, y: number, who: Cloak | "Maribel", time: number, moving: boolean, face: Point, weapon?: Weapon, stabs: Stab[] = [], casting: Fighter["casting"] = null, actor?: Fighter, spinAge = 0) {
+function bowPose(cast: Fighter["casting"], volleyAge: number, sleeve: string, reduced: boolean) {
+  const t = cast ? (reduced ? .4 : cast.age / (cast.strong ? 10 : 7)) : 1;
+  const pierce = cast?.strong && !cast.focus;
+  const pull = cast?.focus ? 0 : volleyAge ? Math.sin(volleyAge * Math.PI / weapons.bow.ultimate.interval) ** 2 : 1 - t;
+  const aim = cast ? Math.atan2(cast.dy, Math.abs(cast.dx)) : 0;
+  pen.translate(volleyAge ? 8 : 0, volleyAge ? -19 : -12);
+  if (cast?.focus) {
+    for (const side of [-1, 1]) for (let i = 0; i < 3; i++) {
+      rect(side * (13 + 8 * t) - 3, -5 - i * 5 - t * 8, 7, 3, "#99ffe6");
+      rect(side * (17 + 8 * t) - 2, -7 - i * 5 - t * 8, 5, 3, "#f4ffe2");
+    }
+  }
+  pen.rotate(cast?.focus ? -.4 : volleyAge ? -1.2 : aim - (cast?.drain ? .85 * t : 0));
+  const extension = pierce ? 8 * Math.sin(t * Math.PI) : 3 * pull;
+  rect(4, -2, 9 + extension, 5, sleeve);
+  pen.translate(11 + extension, 0);
+  const size = pierce ? 15 : volleyAge ? 13 : 10;
+  for (let i = -size; i <= size; i++) {
+    const bend = Math.round(5 * (1 - (i / size) ** 2));
+    const color = cast?.drain ? "#75ffb0" : pierce ? "#ffd34e" : cast?.focus ? "#9bffa5" : Math.abs(i) < 3 ? sun : "#ca8440";
+    rect(bend, i, 3, 1, color);
+    rect(-(size - Math.abs(i)) * (.15 + .6 * pull), i, 1, 1, "#f6ecc4");
+  }
+  if (cast?.drain) {
+    for (const side of [-1, 1]) {
+      leaf(3, side * 10, side);
+      leaf(10 + t * 8, side * (4 + t * 12), side);
+    }
+    oval(5, 0, 4, 4, "#efffb0");
+  } else if (pierce) {
+    for (const side of [-1, 1]) for (let i = 0; i < 5; i++) {
+      rect(9 + t * 15 - i * 2, side * (i * 2 + 2), 4, 2, "#fff3a1");
+    }
+    rect(-9 * pull, -1, 16 + 9 * pull, 3, "#fffbd1");
+  } else if (volleyAge) {
+    for (const y of [-5, 0, 5]) rect(-2 - pull * 6, y, 15 + pull * 6, 2, "#fff6bc");
+  } else if (!cast?.focus) rect(-3 - pull * 6, -1, 12 + pull * 6, 2, "#beffd7");
+}
+
+function swordPose(stab: Stab | undefined, cast: Fighter["casting"], spinAge: number, reduced: boolean, guarding: boolean) {
+  const lift = cast ? (reduced ? 1 : Math.sin((cast.age + 1) * Math.PI / 12)) : 0;
+  const guard = cast?.bloom || stab ? 0 : Math.max(lift, guarding ? .7 : 0);
+  const rally = cast?.bloom ? lift : 0;
+  const bash = stab?.strong ? (reduced ? 12 : stabReach[stab.age - 1]!) : 0;
+  const swing = spinAge ? Math.sin(spinAge * Math.PI / 5) : 0;
+  pen.save();
+  pen.translate(10, -10 - 12 * rally);
+  pen.rotate(stab && !stab.strong && !rally ? Math.atan2(stab.dy, Math.abs(stab.dx)) + stab.age * .65 : .35 + swing - guard - .35 * rally);
+  rect(-1, -16, 3, 14, rally ? "#ffe376" : "#a2d6ec");
+  rect(0, -17, 1, 14, "#ffffff");
+  rect(-4, -4, 9, 2, sun);
+  rect(-1, -2, 3, 5, wood);
+  if (rally) {
+    rect(-6, -19, 13, 3, "#fff398");
+    rect(-1, -24, 3, 13, "#fffed3");
+  }
+  pen.restore();
+  pen.translate(guard * 8, -guard * 5);
+  if (stab?.strong) {
+    pen.translate(0, -12);
+    pen.rotate(Math.atan2(stab.dy, Math.abs(stab.dx)));
+    pen.translate(10 + bash, 0);
+    for (let i = -6; i <= 6; i++) {
+      const x = 5 - Math.round(i * i * .45);
+      rect(x, i * 3, 6, 3, "#57bfff");
+      rect(x + 4, i * 3, 3, 3, "#e0ffff");
+    }
+    pen.translate(3, 10);
+  }
+  pen.translate(-8, -10);
+  if (guard || bash) pen.scale(1.5, 1.5);
+  shield(0, 0, bash ? "#b6ffff" : sun);
+}
+
+export function person(ctx: CanvasRenderingContext2D, x: number, y: number, who: Cloak | "Maribel", time: number, moving: boolean, face: Point, weapon?: Weapon, style: Appearance = "Fox", stabs: Stab[] = [], casting: Fighter["casting"] = null, actor?: Fighter, spinAge = 0, reduced = false) {
   pen = ctx;
   ctx.save();
   ctx.translate(Math.round(x), Math.round(y));
   oval(0, -1, 11, 3, "#513c374f");
   const gait = moving ? Math.sin(time / 63) : 0;
   const bob = moving ? Math.round(Math.abs(gait) * 2) : Math.round(Math.sin(time / 480) * .7);
-  const stab = stabs[0];
+  const stab = weapon === "sword" ? stabs.find(s => s.strong) ?? stabs[0] : stabs[0];
   const reach = stab ? stabReach[stab.age - 1]! : 0;
   if (stab) ctx.translate(Math.round(stab.dx * reach / 3), Math.round(stab.dy * reach / 3));
   const action = stab ?? casting;
@@ -1055,7 +1248,7 @@ export function person(ctx: CanvasRenderingContext2D, x: number, y: number, who:
   if (actor?.shadow) ctx.rotate(-actor.shadow.ticks * .06);
   const dark = npc ? "#85364a" : cloaks[who].dark;
   const light = npc ? "#e26b52" : cloaks[who].light;
-  if (!npc) {
+  if (!npc && style === "Fox") {
     const wag = Math.round(Math.sin(time / 330) * 1.5);
     oval(-9, -6, 6, 4, ink);
     oval(-12, -9 + wag, 5, 5, ink);
@@ -1063,6 +1256,15 @@ export function person(ctx: CanvasRenderingContext2D, x: number, y: number, who:
     oval(-12, -9 + wag, 4, 4, palette.o!);
     rect(-16, -13 + wag, 6, 5, "#fff3c9");
     rect(-17, -14 + wag, 4, 3, "#fff3c9");
+  } else if (!npc && style === "Cat") {
+    for (let i = 0; i < 12; i++) {
+      const offset = -9 - Math.round(Math.sin(i / 5) * 5 + Math.sin(time / 300));
+      rect(offset - 1, -6 - i, 5, 3, ink);
+      rect(offset, -5 - i, 3, 2, i % 5 < 2 ? "#526380" : fur.Cat);
+    }
+  } else if (!npc && (style === "Rabbit" || style === "Bear")) {
+    oval(-9, -6, 4, 4, ink);
+    oval(-9, -6, 3, 3, fur[style]);
   }
   for (const s of [-1, 1]) {
     rect(s * 4 - 2, -6 + gait * s * 2, 5, 6, ink);
@@ -1093,7 +1295,9 @@ export function person(ctx: CanvasRenderingContext2D, x: number, y: number, who:
     rect(-1, -48, 2, 5, ink);
     rect(-1, -42, 2, 2, ink);
   } else {
-    ctx.drawImage(back ? rear.canvas : front.canvas, -11 + (face.x ? 2 : 0), -32, 23, 19);
+    const dwarf = style === "Dwarf";
+    ctx.drawImage(back ? heads[style].back : heads[style].front,
+      (dwarf ? -12 : -11) + (face.x ? 2 : 0), dwarf ? -30 : -32, dwarf ? 25 : 23, 19);
     if (actor?.crown) {
       rect(-6, -34, 13, 3, "#853fd6");
       for (const x of [-6, -1, 4]) rect(x, -37, 3, 4, "#c6a0ff");
@@ -1115,7 +1319,14 @@ export function person(ctx: CanvasRenderingContext2D, x: number, y: number, who:
     }
     // Unmirror the arms so aiming left never reverses the attack sequence.
     ctx.scale(facing, 1);
-    if (casting) castMagic(casting, light);
+    if (casting && weapon === "magic") castMagic(casting, light);
+    if (weapon === "bow" || weapon === "sword") {
+      ctx.save();
+      ctx.scale(facing, 1);
+      if (weapon === "bow") bowPose(casting, actor?.ultimate && !casting ? spinAge : 0, light, reduced);
+      else swordPose(stab, casting, spinAge, reduced, !!actor?.barrier);
+      ctx.restore();
+    }
     if (weapon === "daggers") for (const side of [-1, 1]) {
       ctx.save();
       const swing = stabs.find(s => s.hand === side);

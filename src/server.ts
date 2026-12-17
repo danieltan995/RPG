@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { WebSocketServer, WebSocket } from "ws";
 import { openAccounts } from "./accounts.ts";
-import { canRevive, difficulties, heroes, spawn, gates, checkpoint, inClearing, playerLimit, practiceLessons, reconnectSeconds, sameParty, tickRate, walkable, type Difficulty, type Hero, type Position, type PracticeLesson, type Update } from "./world.ts";
+import { appearanceFor, atDungeonExit, canRevive, difficulties, heroes, spawn, gates, checkpoint, inClearing, isOrigin, isWeapon, playerLimit, practiceLessons, reconnectSeconds, sameParty, tickRate, walkable, type Difficulty, type Hero, type Position, type PracticeLesson, type Update } from "./world.ts";
 import { Encounter, fighter, respawn, type Fighter } from "./encounter.ts";
 import { Parties } from "./party.ts";
 import { choices, craft, newProfile, readProgress, reward, rolls, salvageValue, setCounts, settle, stats, type LegacyNames, type Progress } from "./rewards.ts";
@@ -12,7 +12,7 @@ import { choices, craft, newProfile, readProgress, reward, rolls, salvageValue, 
 const assets = new Map<string, readonly [string, string]>([
   ["/", ["public/index.html", "text/html"]],
   ["/style.css", ["public/style.css", "text/css"]],
-  ...["client", "world", "art", "rewards", "bag", "social", "arenaArt", "balance/player", "balance/guardian",
+  ...["client", "world", "art", "rewards", "bag", "social", "arenaArt", "combatHud", "balance/player", "balance/guardian",
     "balance/progression", "balance/arena"].map(name => [`/${name}.js`, [`dist/${name}.js`, "text/javascript"]] as const)
 ] as const);
 
@@ -73,6 +73,7 @@ export function startTown(port: number, root: string, mode: TownMode = "local") 
   function refresh(p: Fighter) {
     const profile = progress.profiles[p.name]!;
     p.stats = stats(profile);
+    p.appearance = appearanceFor(profile.origin, profile.species);
     p.sets = setCounts(profile);
     p.halo = profile.halo;
     p.crown = profile.crown;
@@ -135,8 +136,8 @@ export function startTown(port: number, root: string, mode: TownMode = "local") 
   function publishRoster() {
     if (accounts) return;
     const characters = heroes.map(name => {
-      const { level, weapon } = progress.profiles[name]!;
-      return { name, level, weapon, inUse: world.has(name) };
+      const { level, weapon, origin, species } = progress.profiles[name]!;
+      return { name, level, weapon, appearance: appearanceFor(origin, species), inUse: world.has(name) };
     });
     for (const socket of sockets.clients) {
       if (!players.has(socket)) send(socket, { type: "roster", characters });
@@ -245,7 +246,7 @@ export function startTown(port: number, root: string, mode: TownMode = "local") 
               send(socket, { type: "full", registered: message.type === "register" });
               return;
             }
-            progress.profiles[name] ??= newProfile(name, result.cloak, result.weapon);
+            progress.profiles[name] ??= newProfile(name, result.cloak, result.weapon, result.origin, result.species);
             if (!positions[name]) {
               const slot = Object.keys(positions).length % playerLimit;
               positions[name] = { map: "town", x: (slot % 5 - 2) * 58, y: 22 + Math.floor(slot / 5) * 32 };
@@ -291,7 +292,8 @@ export function startTown(port: number, root: string, mode: TownMode = "local") 
         if (error) send(socket, { type: "error", text: error });
         else publish();
       } else if (message?.type === "party") {
-        const error = parties.act(actor, message.action, message.target);
+        const privateFight = !!actor.arena && !fight.state.practice && fight.state.phase !== "rest";
+        const error = parties.act(actor, message.action, message.target, privateFight);
         if (error) send(socket, { type: "error", text: error });
         else publish();
       } else if (message?.type === "revive") {
@@ -305,6 +307,13 @@ export function startTown(port: number, root: string, mode: TownMode = "local") 
           }
           actor.reviving = { target: target.name, ticks: 0 };
         }
+        publish();
+      } else if (message?.type === "exitDungeon") {
+        if (!actor.hp || !atDungeonExit(actor) || fight.state.practice) {
+          send(socket, { type: "error", text: "Stand by the south exit and press T to leave the dungeon." });
+          return;
+        }
+        respawn(actor);
         publish();
       } else if (message?.type === "checkpoint" && !actor.hp) {
         respawn(actor);
@@ -326,14 +335,23 @@ export function startTown(port: number, root: string, mode: TownMode = "local") 
         }
         roll.votes[name] = message.choice;
         if (!finishRoll()) updateProgress();
-      } else if (message?.type === "equip" || message?.type === "unequip" || message?.type === "weapon" ||
+      } else if (message?.type === "equip" || message?.type === "unequip" || message?.type === "weapon" || message?.type === "origin" ||
           message?.type === "enhance" || message?.type === "salvage") {
         if (inClearing(actor) && fight.state.phase !== "rest") {
           send(socket, { type: "error", text: "Equip outside combat." });
           return;
         }
-        if (message.type === "weapon") {
-          if (message.weapon !== "magic" && message.weapon !== "daggers") {
+        if (message.type === "origin") {
+          if (!isOrigin(message.origin) || "species" in message) {
+            send(socket, { type: "error", text: "Choose an origin. Animal species is selected only at character creation." });
+            return;
+          }
+          profile.origin = message.origin;
+          actor.appearance = appearanceFor(profile.origin, profile.species);
+          updateProgress();
+          publishRoster();
+        } else if (message.type === "weapon") {
+          if (!isWeapon(message.weapon)) {
             send(socket, { type: "error", text: "Unknown weapon." });
             return;
           }

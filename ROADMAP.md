@@ -9,7 +9,7 @@ See [design record](DESIGN.md) for the intended game. This is a staged plan; the
 - Loopback only, no accounts. Each tab picks an available fox (Ember or Briar) from a live character picker. The server reserves that fox until departure or reconnect timeout. These are not verified identities. Persist location, progression, gear and pending rolls locally, never chat. No internet access needed to play after setup.
 - Acceptance: two tabs see distinct cloaks, can walk independently in eight directions, see the same movement and speech, stop when typing, collide with scenery, talk to Maribel and resume saved positions after a clean restart. A third tab cannot take an occupied seat.
 
-**Account mode:** [Open registration](README.md#private-account-mode-on-windows) runs independently of the two-fox picker. Each account chooses a unique public nickname, cloak and starting weapon. The server allows one session per account and ten simultaneous players. Keep hosted access restricted to approved players.
+**Account mode:** [Open registration](README.md#private-account-mode-on-windows) runs independently of the two-character picker. Each account chooses a unique public nickname, origin, cloak and starting weapon. Animal Folk choose their species at creation. The server allows one session per account and ten simultaneous players. Keep hosted access restricted to approved players.
 
 ## Build in playable slices
 

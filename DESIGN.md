@@ -13,7 +13,8 @@ This document records the direction from brainstorming sessions 1–14, **not a 
 ## 2. Art direction and identity
 
 - Detailed pixel scenery with readable two-head-tall characters, expressive ears/tails and idle animation. Cozy amber windows and flowers in town contrast with deep green forests and luminous ruins. Eight-way overhead movement.
-- Humans, elves, animal folk, dwarves, dragon folk and forest spirits each have a distinct combat ability on cooldown, never exclusive access to jobs or weapons. A rare quest can replace the origin and its ability while retaining progression.
+- Current playtest: choose Animal Folk, Human, Elf or Dwarf at creation or in Bag → Stats outside combat. Only Animal Folk choose a species at creation. The saved species returns when switching back. Origin changes are cosmetic and preserve progression.
+- Long-term plan: add dragon folk and forest spirits, give each origin a distinct combat ability on cooldown, and move origin changes to a rare quest. Never restrict jobs or weapons by origin.
 - Signature adventurer: red fox with tall black-tipped ears, white-tipped tail, moss cape, cream tunic and leather boots. Animal folk share Keen Senses: see attack areas before the usual warning. Encounters remain readable without it.
 - Separate cosmetic wardrobe from gear stats; show the active weapon. Customize hair, colors, facial details and origin-specific features.
 
@@ -43,6 +44,8 @@ Combat teaching uses confirmed defensive outcomes, personal hazard highlights an
 | Hazard simulation and mutation selection | [Arena](./src/arena.ts) |
 | Boss phases, hit resolution, support credit and lesson flow | [Encounter](./src/encounter.ts) |
 | Hazard, counter and ultimate visuals | [Arena art](./src/arenaArt.ts) |
+| Skill icons, help, charge meters and cooldown display | [Combat HUD](./src/combatHud.ts) |
+| Origins, Animal Folk species, portraits and weapon poses | [Styles](./src/world.ts), [player art](./src/art.ts), [Stats selector](./src/bag.ts) |
 
 Combat durations use 30 simulation ticks per second; loot roll expiry uses milliseconds. The server owns all hit, hazard and payout decisions. After tuning, run `npm test`. The encounter tests cover 72 Normal group simulations (2–10, party/public, two attack cadences, with/without ultimates). Preserve the 75–100s target and both Rage patterns. If adding a browser module, include it in the server's static asset allowlist.
 

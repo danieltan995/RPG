@@ -1,5 +1,5 @@
 import { checkpoint, dodgeSpeed, inClearing, maxHP, rechargeTicks, starterCloak, starterWeapon, step, walkSpeed,
-  type Actor, type Cloak, type Hero, type Point, type Weapon } from "./world.ts";
+  type Actor, type Appearance, type Cloak, type Hero, type Point, type Weapon } from "./world.ts";
 import { iceGrip } from "./balance/arena.ts";
 import type { SetCounts } from "./rewards.ts";
 
@@ -12,9 +12,10 @@ export type Fighter = Actor & {
   leader: Hero | null; level: number; disconnected: boolean;
   reviving: { target: Hero; ticks: number } | null; protection: number;
   cloak: Cloak;
+  appearance: Appearance;
   weapon: Weapon;
   nextHand: -1 | 1;
-  casting: { dx: number; dy: number; strong: boolean; age: number; bloom?: boolean } | null;
+  casting: { dx: number; dy: number; strong: boolean; age: number; bloom?: boolean; focus?: boolean; drain?: boolean } | null;
   sustain: number; energy: number; sync: number; syncLeader: Hero | null;
   ultimate: { age: number; critical: boolean; damage: number; synced: boolean } | null;
   counter: number; riposte: number; vines: number; icy: boolean; drift: Point;
@@ -25,7 +26,7 @@ export type Fighter = Actor & {
 };
 
 export function fighter(actor: Actor, stats = { maxHP, power: 0, stance: 0 }, weapon = starterWeapon(actor.name), cloak = starterCloak(actor.name), level = 1): Fighter {
-  return { ...actor, stats, weapon, cloak, level, leader: null, disconnected: false, reviving: null, protection: 0,
+  return { ...actor, stats, weapon, cloak, level, appearance: "Fox", leader: null, disconnected: false, reviving: null, protection: 0,
     arena: 0, rescueSpent: false, defeated: false, root: 0, sets: { Guardian: 0, Whisperwood: 0, Shadowleaf: 0 }, halo: false, crown: false,
     defense: 0, sustain: 0, energy: 0, sync: 0, syncLeader: null, ultimate: null, counter: 0, riposte: 0,
     vines: 0, icy: false, drift: { x: 0, y: 0 },
@@ -38,7 +39,7 @@ export function fighter(actor: Actor, stats = { maxHP, power: 0, stance: 0 }, we
 export function respawn(p: Fighter) {
   const fresh = fighter({ ...checkpoint(p.name), name: p.name, dx: 0, dy: 0 }, p.stats, p.weapon, p.cloak, p.level);
   Object.assign(p, fresh, { leader: p.leader, disconnected: p.disconnected, arena: p.arena,
-    sets: p.sets, halo: p.halo, crown: p.crown, defense: p.defense, sustain: p.sustain, rescueSpent: p.rescueSpent });
+    appearance: p.appearance, sets: p.sets, halo: p.halo, crown: p.crown, defense: p.defense, sustain: p.sustain, rescueSpent: p.rescueSpent });
 }
 
 export function advance(p: Fighter, boss: Point, confined: boolean) {

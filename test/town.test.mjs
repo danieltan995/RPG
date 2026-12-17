@@ -116,7 +116,8 @@ test("open registration checks 5–15 characters, style and concurrent nickname 
   const { authenticate } = openAccounts(dir);
   const request = { type: "register", username: "Star Fox", password: randomBytes(12).toString("hex").slice(0, 15), cloak: "Gold", weapon: "magic" };
   for (const invalid of [{ password: "abcd" }, { password: request.password + "!" }, { username: "   " },
-    { weapon: "unknown" }, { cloak: "unknown" }]) {
+    { weapon: "unknown" }, { cloak: "unknown" }, { origin: "Cat" }, { origin: "Elf", species: "Fox" },
+    { origin: "Animal Folk", species: "Elf" }]) {
     assert.ok((await authenticate({ ...request, ...invalid })).error);
   }
   const results = await Promise.all([authenticate(request), authenticate({ ...request, username: " star  FOX " })]);
@@ -213,10 +214,31 @@ test("private Guardians isolate solo players and follow party leadership on the 
   assert.equal(encounter.arena.modifiers.length, 2);
   assert.deepEqual(encounter.arena.modifiers, preview.encounter.arena.modifiers);
   assert.equal(players[0].arena, players[1].arena);
-  await request(b, { type: "party", action: "leave" }, p => p.encounter?.difficulty === "Normal");
-  assert.equal((await choose(a, "Nightmare")).players.find(p => p.name === "Ember").leader, null);
-  const hidden = waitFor(b, p => p.players?.length === 1);
   await request(a, { type: "move", dx: 0, dy: -1 }, p => p.encounter?.phase === "chase");
+  const denied = (socket, action) => request(socket, { type: "party", action, target: "Ember" }, p => p.type === "error");
+  assert.match((await denied(a, "leave")).text, /south exit/);
+  assert.match((await request(a, { type: "origin", origin: "Elf" }, p => p.type === "error")).text, /outside combat/);
+  await request(a, { type: "party", action: "promote", target: "Briar" }, p => p.type === "party");
+  assert.match((await denied(b, "remove")).text, /living teammate/);
+  await request(b, { type: "party", action: "promote", target: "Ember" }, p => p.type === "party");
+  await request(a, { type: "move", dx: -1, dy: 0 },
+    p => p.players?.some(player => player.name === "Ember" && player.x < -55));
+  assert.match((await request(a, { type: "exitDungeon" }, p => p.type === "error")).text, /south exit/);
+  await request(b, { type: "move", dx: 0, dy: -1 },
+    p => p.players?.some(player => player.name === "Briar" && inClearing(player)));
+  const exited = await request(b, { type: "exitDungeon" },
+    p => p.players?.some(player => player.name === "Briar" && !inClearing(player)));
+  const briar = exited.players.find(player => player.name === "Briar");
+  assert.equal(briar.y, checkpoint("Briar").y);
+  assert.equal(briar.dy, 0);
+  assert.equal(briar.leader, "Ember");
+  assert.equal(exited.encounter.difficulty, "Nightmare");
+  assert.ok(exited.players.some(player => player.name === "Ember" && inClearing(player)));
+  assert.match((await request(b, { type: "exitDungeon" }, p => p.type === "error")).text, /south exit/);
+  const hidden = waitFor(b, p => p.players?.length === 1);
+  const disbanded = waitFor(a, p => p.players?.some(player => player.name === "Ember" && !player.leader));
+  await request(b, { type: "party", action: "leave" }, p => p.encounter?.difficulty === "Normal");
+  assert.equal((await disbanded).encounter.difficulty, "Nightmare");
   assert.equal((await hidden).encounter.phase, "idle");
   assert.equal(town.encounter.state.phase, "idle");
   assert.match((await choose(a, "Normal", true)).text, /trail/);
@@ -464,12 +486,12 @@ test("private accounts get fresh, independent foxes and retain ownership and pro
   }
   const first = await lobby(), second = await lobby();
   const login = { type: "login", username: "Scout", password: randomBytes(5).toString("hex") };
-  const register = { ...login, type: "register", cloak: "Ocean", weapon: "magic", name: "Briar" };
+  const register = { ...login, type: "register", cloak: "Ocean", weapon: "magic", name: "Briar", origin: "Animal Folk", species: "Bear" };
   assert.equal((await act(first, { type: "join", name: "Ember" })).type, "error");
   const progress = waitFor(first, p => p.type === "progress");
   const state = waitFor(first, p => p.type === "state");
   assert.deepEqual(await act(first, register), { type: "welcome", name: "Scout" });
-  assert.deepEqual((await progress).profile, newProfile("Scout", "Ocean"));
+  assert.deepEqual((await progress).profile, newProfile("Scout", "Ocean", "magic", "Animal Folk", "Bear"));
   assert.equal((await state).players[0].map, "town");
   assert.equal((await act(second, register)).type, "error");
   assert.match((await act(second, login)).text, /already in use/);
@@ -478,9 +500,18 @@ test("private accounts get fresh, independent foxes and retain ownership and pro
   const together = waitFor(first, p => p.players?.length === 2);
   assert.deepEqual(await act(second, { ...other, username: "Ranger" }), { type: "welcome", name: "Ranger" });
   assert.deepEqual((await together).players.map(p => [p.name, p.cloak, p.weapon]), [["Scout", "Ocean", "magic"], ["Ranger", "Frost", "daggers"]]);
-  const switched = waitFor(first, p => p.profile?.weapon === "daggers");
-  first.send(JSON.stringify({ type: "weapon", weapon: "daggers" }));
-  await switched;
+  for (const invalid of [{ origin: "Bear" }, { origin: "Animal Folk", species: "Cat" }]) {
+    assert.match((await request(first, { type: "origin", ...invalid }, p => p.type === "error")).text, /origin/);
+  }
+  for (const origin of ["Human", "Elf", "Animal Folk", "Dwarf"]) {
+    const expected = origin === "Animal Folk" ? "Bear" : origin;
+    const changed = waitFor(second, p => p.players?.some(player => player.name === "Scout" && player.appearance === expected));
+    await request(first, { type: "origin", origin }, p => p.profile?.origin === origin);
+    await changed;
+  }
+  for (const weapon of ["bow", "sword"]) {
+    await request(first, { type: "weapon", weapon }, p => p.profile?.weapon === weapon);
+  }
   const closed = once(town.server, "close");
   town.stop();
   await closed;
@@ -492,7 +523,7 @@ test("private accounts get fresh, independent foxes and retain ownership and pro
   assert.equal((await act(returning, { ...login, password: login.password + "!" })).type, "error");
   const saved = waitFor(returning, p => p.type === "progress");
   assert.deepEqual(await act(returning, { ...login, username: "SCOUT", name: "Briar" }), { type: "welcome", name: "Scout" });
-  assert.deepEqual((await saved).profile, newProfile("Scout", "Ocean", "daggers"));
+  assert.deepEqual((await saved).profile, newProfile("Scout", "Ocean", "sword", "Dwarf", "Bear"));
 });
 
 test("both sockets see the moving Guardian stagger and save at the safe trail", { timeout: 5000 }, async t => {

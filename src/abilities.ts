@@ -35,6 +35,8 @@ export function startUltimate(p: Fighter, active: Fighter[], boss: Point, critic
   if (p.weapon === "magic") p.casting = { dx: 0, dy: -1, strong: true, age: 0 };
   if (!partner) return skill.name;
   partner.sync = 0;
-  const label = partner.weapon !== p.weapon ? "Astral Execution" : p.weapon === "magic" ? "Celestial Supernova" : "Shadow Tempest";
+  const label = partner.weapon !== p.weapon ? "Astral Execution" : {
+    magic: "Celestial Supernova", daggers: "Shadow Tempest", bow: "Emerald Storm", sword: "Royal Legion"
+  }[p.weapon];
   return `SYNC: ${label} · ${partner.name} + ${p.name}`;
 }

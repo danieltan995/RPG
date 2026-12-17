@@ -27,9 +27,11 @@
       </label>
       <div id="customize" hidden>
         <div id="preview" aria-hidden="true"></div>
+        <label>Origin<select id="origin"></select></label>
+        <label id="speciesChoice">Animal Folk species<select id="species"></select></label>
         <label>Cloak color<select id="cloak"></select></label>
         <label>Starting weapon
-          <select id="starter"><option value="magic">Magic</option><option value="daggers">Twin daggers</option></select>
+          <select id="starter"><option value="magic">Magic</option><option value="daggers">Twin daggers</option><option value="bow">Bow</option><option value="sword">Sword &amp; Shield</option></select>
         </label>
       </div>
       <small id="requirements" hidden>Nickname: 3–24 characters. Password: 5–15 characters. Use a unique password for this playtest.</small>
@@ -58,6 +60,8 @@
       <div class="bar"><span id="stance"></span><b></b></div>
       <div id="phase" role="status"></div>
       <div id="comboCue" hidden></div>
+      <div id="dangerCue" role="status" hidden></div>
+      <div id="staggerCue" role="status" hidden></div>
     </section>
     <a href="/" id="invite" class="panel" target="_blank" rel="noopener" aria-label="Open second tab" hidden>
       <svg width="22" height="21" viewBox="0 0 22 21" fill="currentColor" aria-hidden="true">
@@ -87,20 +91,21 @@
     <button id="accept">Accept</button>
     <button id="decline">Decline</button>
   </section>
-  <section id="rescue" class="panel" hidden>
-    <span></span>
-    <progress aria-label="Rescue progress" value="0" hidden></progress>
-    <button id="checkpoint" hidden>Return to trail</button>
-  </section>
   <section id="task" class="panel">
     <div class="subtitle">The Whispering Bell</div>
     <div id="clue">Talk to Maribel by the inn</div>
     <div id="trail">↑ Whisperwood · North of the fountain</div>
   </section>
   <div id="prompt" hidden><kbd>T</kbd> <span>Talk to Maribel</span></div>
+  <dialog id="exitDungeon" class="panel" aria-labelledby="exitTitle">
+    <div class="subtitle">Whisperwood · South exit</div>
+    <h2 id="exitTitle">Leave the dungeon?</h2>
+    <p>Return to the safe trail at Mossprout. Your party stays together and other players can keep fighting.</p>
+    <p id="exitHint" role="status">Combat continues while you decide.</p>
+    <button id="stayDungeon" autofocus>Stay · Esc</button>
+    <button id="confirmExit">Exit Dungeon <kbd>T</kbd></button>
+  </dialog>
   <div id="reward" class="panel" role="status" hidden></div>
-  <div id="dangerCue" class="panel" role="status" hidden></div>
-  <div id="staggerCue" class="panel" role="status" hidden></div>
   <section id="results" class="panel" hidden aria-label="Battle results">
     <button id="closeResults" aria-label="Close results">×</button>
     <div class="subtitle" id="clearTime"></div>
@@ -112,12 +117,6 @@
     <div id="honors"></div>
     <div id="earnings"></div>
     <small>Personal rewards saved · Vote separately for shared loot · V to review</small>
-  </section>
-  <section id="roll" class="panel" hidden>
-    <div class="subtitle">Guardian loot · <span id="time"></span></div>
-    <div id="drop"></div>
-    <div id="votes"></div>
-    <small id="rollHint"></small>
   </section>
   <section id="diceResult" class="panel" hidden aria-label="Loot dice result">
     <button id="closeDice" aria-label="Close loot result">×</button>
@@ -135,6 +134,17 @@
     <button id="respawn">Respawn at Mossprout</button>
   </dialog>
   <footer>
+    <section id="rescue" class="panel" hidden>
+      <span></span>
+      <progress aria-label="Rescue progress" value="0" hidden></progress>
+      <button id="checkpoint" hidden>Return to trail</button>
+    </section>
+    <section id="roll" class="panel" hidden>
+      <div class="subtitle">Guardian loot · <span id="time"></span></div>
+      <div id="drop"></div>
+      <div id="votes"></div>
+      <small id="rollHint"></small>
+    </section>
     <section id="practicePanel" class="panel" hidden aria-label="Practice lesson">
       <strong id="practiceTitle"></strong>
       <p id="practiceHint"></p>
@@ -153,15 +163,7 @@
       </form>
     </section>
     <div class="panel" id="controls"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> Move <kbd>T</kbd> Talk</div>
-    <div class="panel" id="skills" hidden>
-      <span title="Hold left click"><kbd>Click</kbd> <span id="basic">Bolt</span></span>
-      <span title="1 or Q"><kbd>1</kbd> <span id="burst">Burst</span></span>
-      <span title="2 or E"><kbd>2</kbd> <span id="defend"></span></span>
-      <span><kbd>3</kbd> <span id="sustain"></span></span>
-      <span><kbd>4</kbd> <span id="ultimate"></span></span>
-      <span id="evade"><kbd>Space</kbd> <span id="dodge">Dodge</span><progress id="dodgeCharge" max="120" value="120" aria-label="Next dodge charge"></progress></span>
-      <span id="spirit" hidden><kbd>R</kbd> <span></span></span>
-    </div>
+    <section class="panel" id="skills" hidden aria-label="Combat skills"></section>
   </footer>
   <dialog id="inventory" class="panel" aria-labelledby="bagTitle">
     <button id="closeBag" aria-label="Close inventory">×</button>
@@ -190,6 +192,8 @@
       <div id="weapons" role="group" aria-label="Weapon style">
         <button id="magic">Magic</button>
         <button id="daggers">Twin daggers</button>
+        <button id="bow">Bow</button>
+        <button id="sword">Sword &amp; Shield</button>
       </div>
       <small id="weaponHint"></small>
       <div id="loadout">
@@ -198,6 +202,9 @@
       <small>Unequip here or select an item in the Bag to change gear.</small>
     </section>
     <section role="tabpanel" id="stats" aria-labelledby="statsTab" tabindex="0" hidden>
+      <div class="subtitle">Character origin</div>
+      <div id="origins" role="group" aria-label="Character origin"></div>
+      <small>Switch outside combat. Your level, equipment and stats stay the same. Animal Folk keep their original species.</small>
       <table>
         <thead><tr><th>Combat stat</th><th>Base</th><th>Gear</th><th>Total</th></tr></thead>
         <tbody></tbody>
@@ -228,7 +235,7 @@
       <button data-mode="Hard">Hard · Lv. 5</button>
       <button data-mode="Nightmare">Nightmare · Lv. 10</button>
     </div>
-    <small>Gather on the trail. Solo players or party leaders choose for everyone. Hard and Nightmare are private, with recommended levels. Nightmare allows one rescue per fox per attempt.</small>
+    <small>Gather on the trail. Solo players or party leaders choose for everyone. Hard and Nightmare are private, with recommended levels. Nightmare allows one rescue per player per attempt.</small>
     <p id="arenaHint" role="status"></p>
     <p id="modifiers"></p>
     <fieldset id="practiceChoices">
@@ -240,14 +247,14 @@
       <small>Solo players or leaders choose. Party lessons need at least two players. Enter the clearing to begin; repeat or end at any time.</small>
     </fieldset>
     <p>“I’m not a vegetable! I’m the lookout. See those glowing pillars? Step north between them and the Guardian wakes up.”</p>
-    <p>The glowing arena barrier lets friends enter late, but blocks exits until victory. If your attempt fails, choose Respawn at Mossprout to regroup.</p>
-    <p>Aim at the glowing heart and hold left click. Use <kbd>1</kbd> (or Q) for Magic Burst or a three-hit Flurry. With daggers, stay inside the dashed ring.</p>
+    <p>The glowing barrier lets friends enter late. Press <kbd>T</kbd> at the south exit, then confirm to leave. If your attempt fails, choose Respawn at Mossprout to regroup.</p>
+    <p>Aim at the glowing heart and hold left click. Use <kbd>1</kbd> (or Q) for Burst, Flurry, Piercing Arrow or Shield Bash. With daggers or sword, stay inside the dashed ring.</p>
     <p>Break its stance to stun it and deal double damage for three seconds. Switch styles in Bag → Equipment when safe.</p>
     <p>Press <kbd>P</kbd> to invite friends. Stand close and hold <kbd>T</kbd> for two seconds to rescue a downed ally. Moving or taking damage interrupts you.</p>
-    <p>Use <kbd>2</kbd> (or E) for a nearby barrier (magic) or Shadow Step (daggers). <kbd>Space</kbd> gives 0.4 seconds of dodge protection with a bright trail. Dodge just before impact to recover cooldowns. Move out of amber root warnings, or attack your roots if trapped. Gather in purple circles to split damage.</p>
-    <p><kbd>3</kbd> Healing Bloom restores 15 HP to you and nearby allies every 20s. With daggers, land Siphon Strike on the Guardian to restore 12 HP (12s cooldown).</p>
-    <p>After a Perfect Dodge, click or keep attacking within 1.5s for Spirit Beam or Shadow Riposte. Deal damage and help allies to fill <kbd>4</kbd>. Cast Celestial Downpour or Thousand Shadows within two seconds of a party member for a synchronized ultimate.</p>
-    <p>Party combos: follow a friend's Burst with <kbd>1</kbd>, or follow three dagger hits with a left click. At 100% Spirit use <kbd>R</kbd> to link your party for eight seconds.</p>
+    <p>Use <kbd>2</kbd> (or E) for Barrier, Shadow Step, Focus or Guard. <kbd>Space</kbd> gives 0.4 seconds of dodge protection with a bright trail. Dodge just before impact to recover cooldowns. Move out of amber root warnings, or attack your roots if trapped. Gather in purple circles to split damage.</p>
+    <p><kbd>3</kbd> heals nearby allies and yourself with magic or sword. With daggers or bow, land a hit on the Guardian to heal yourself.</p>
+    <p>After a Perfect Dodge, attack within 1.5s to counter. Deal damage and help allies to fill <kbd>4</kbd>. Cast within two seconds of a party member for a synchronized ultimate.</p>
+    <p>Party combos: follow a friend's ranged special with <kbd>1</kbd>, or follow three melee hits with a left click. At 100% Spirit use <kbd>R</kbd> to link your party for eight seconds.</p>
     <p>It chases whoever dealt the most damage in the last five seconds. Sidestep when its fist swings, then hit back while it recovers!</p>
     <p>Orange circles mean a giant slam! Break its stance, move clear or press <kbd>Space</kbd> just before impact.</p>
     <p>At 40% HP, the Guardian turns red. Stand in a green lane as the shockwave passes, then watch for two slams. Move again when the second mark appears!</p>

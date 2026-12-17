@@ -267,7 +267,7 @@ test("dodge protects against impact, consumes a charge and recharges", () => {
   assert.equal(p.charges, 2);
 });
 
-test("the larger arena blocks walking and dodging out, allows late entry and opens after victory", () => {
+test("the arena allows late entry but blocks walking and dodging out even after victory", () => {
   const fight = new Encounter(), p = fox("Ember", 0, clearing.entrance - 1);
   const late = fox("Briar", 24, clearing.entrance + 1);
   assert.ok(walkable({ map: "forest", x: 245, y: -635 }));
@@ -284,7 +284,7 @@ test("the larger arena blocks walking and dodging out, allows late entry and ope
   assert.equal(p.hp, 60);
   Object.assign(fight.state, { phase: "rest", hp: 0, remaining: 100 });
   fight.tick([p, late]);
-  assert.ok(p.y > clearing.entrance);
+  assert.equal(p.y, clearing.entrance);
 });
 
 test("dodge remains invulnerable through its last simulation tick, then expires", () => {
@@ -533,6 +533,93 @@ test("Flurry stacks Exposed; a teammate's basic attack consumes it for stance or
   }
 });
 
+test("Bow pierces roots, restores a dodge with Focus and only heals on a landed Verdant Shot", () => {
+  const fight = new Encounter(), archer = fox("Ember", 0, -305), ally = fox("Briar", 0, -355);
+  const team = [archer, ally];
+  archer.weapon = "bow";
+  fight.tick(team);
+  Object.assign(fight.state, { phase: "recover", remaining: 300 });
+  ally.root = 20;
+  ally.vines = 60;
+  const hp = fight.state.hp;
+  fight.cast(archer, "burst", aim(archer));
+  run(fight, team, 12);
+  assert.equal(ally.root, 0);
+  assert.equal(fight.state.hp, hp - 25);
+  archer.hp = 60;
+  fight.cast(archer, "sustain", { x: 1, y: 0 });
+  run(fight, team, 31);
+  assert.equal(archer.hp, 60);
+  Object.assign(archer, { charges: 1, recharge: 15, sustain: 0 });
+  fight.cast(archer, "defend", aim(archer));
+  assert.equal(archer.charges, 2);
+  assert.equal(archer.recharge, 0);
+  fight.cast(archer, "sustain", aim(archer));
+  run(fight, team, 12);
+  assert.equal(archer.hp, 70);
+  assert.equal(fight.state.hp, hp - 25 - 17);
+});
+
+test("Verdant keeps its pose through held fire and reports only actual healing on impact", () => {
+  for (const [hp, healed] of [[97, 3], [100, 0], [60, null]]) {
+    const fight = new Encounter(), p = fox();
+    p.weapon = "bow";
+    p.hp = hp;
+    fight.tick([p]);
+    Object.assign(fight.state, { phase: "recover", remaining: 90 });
+    fight.cast(p, "sustain", healed === null ? { x: -1, y: 0 } : aim(p));
+    fight.cast(p, "bolt", { x: 1, y: 0 });
+    assert.equal(p.casting.drain, true);
+    assert.equal(fight.state.bolts.length, 2);
+    const effects = [];
+    for (let i = 0; i < tickRate; i++) {
+      fight.tick([p]);
+      effects.push(...fight.hits.map(h => h.effect));
+    }
+    assert.deepEqual(effects, healed === null ? [] : [{ kind: "verdant", healed }]);
+    assert.equal(p.hp, hp + (healed ?? 0));
+  }
+});
+
+test("close-range Pierce and Bash retain directional impacts after the hit resolves", () => {
+  for (const weapon of ["bow", "sword"]) {
+    const fight = new Encounter(), p = fox();
+    p.weapon = weapon;
+    fight.tick([p]);
+    fight.cast(p, "burst", aim(p));
+    for (let i = 0; i < 5 && !fight.hits.length; i++) fight.tick([p]);
+    assert.equal(fight.hits[0].effect.kind, weapon === "bow" ? "pierce" : "bash");
+    assert.ok(fight.hits[0].effect.dy < 0);
+  }
+});
+
+test("Sword guard attracts a chase, protects allies and Rally heals without reviving", () => {
+  const fight = new Encounter(), knight = fox("Ember", 0, -305), ally = fox("Briar", 0, -346), down = fox("Fern", 15, -302);
+  knight.weapon = "sword";
+  down.hp = 0;
+  const team = [knight, ally, down];
+  fight.tick(team);
+  fight.cast(knight, "defend", aim(knight));
+  Object.assign(fight.state, { phase: "chase", remaining: 90 });
+  fight.tick(team);
+  assert.equal(fight.state.prey, knight.name);
+  strike(fight, team, ally);
+  assert.equal(ally.hp, 83);
+  knight.hp = 70;
+  fight.cast(knight, "sustain", aim(knight));
+  assert.equal(ally.hp, 95);
+  assert.equal(knight.hp, 82);
+  assert.equal(down.hp, 0);
+  const stance = fight.state.stance;
+  fight.cast(knight, "burst", aim(knight, fight.state.guardian));
+  fight.tick(team);
+  assert.equal(fight.state.stance, stance, "Bash misses outside melee range");
+  knight.appearance = "Dwarf";
+  respawn(knight);
+  assert.equal(knight.appearance, "Dwarf");
+  assert.equal(knight.weapon, "sword");
+});
+
 test("Barrier earns support credit only for real mitigation; Shadow Step moves and empowers one attack", () => {
   const fight = new Encounter(), a = fox(), b = fox("Briar", 35);
   fight.tick([a, b]);
@@ -686,7 +773,7 @@ test("personal ultimates require charge, pay once and never consume Spirit Link"
 });
 
 test("sync uses one living party partner within two seconds and supports all pairings", () => {
-  for (const first of ["magic", "daggers"]) for (const second of ["magic", "daggers"]) {
+  for (const first of Object.keys(weapons)) for (const second of Object.keys(weapons)) {
     for (const delay of [0, 59, 61]) {
       const fight = new Encounter(), a = fox(), b = fox("Briar"), other = fox("Fern");
       const team = [a, b, other];
@@ -705,7 +792,8 @@ test("sync uses one living party partner within two seconds and supports all pai
       assert.equal(a.sync, 0);
       if (delay < 60) assert.match(fight.state.event.text, /SYNC:/);
       run(fight, team, 40);
-      assert.equal(fight.scores.get(b.name).damage, Math.round((second === "magic" ? 45 : 48) * (delay < 60 ? 1.25 : 1)));
+      const total = { magic: 45, daggers: 48, bow: 48, sword: 44 }[second];
+      assert.equal(fight.scores.get(b.name).damage, Math.round(total * (delay < 60 ? 1.25 : 1)));
     }
   }
 });
@@ -879,7 +967,7 @@ test("party practice teaches shared damage and supports every weapon pairing wit
   until(share, [a, b], "share");
   run(share, [a, b], 75);
   assert.equal(share.state.practice.passed, true);
-  for (const [first, second] of [["magic", "magic"], ["magic", "daggers"], ["daggers", "magic"], ["daggers", "daggers"]]) {
+  for (const first of Object.keys(weapons)) for (const second of Object.keys(weapons)) {
     const fight = new Encounter("Normal", "combo"), p = fox(), q = fox("Briar", 20);
     p.weapon = first;
     q.weapon = second;
@@ -888,7 +976,13 @@ test("party practice teaches shared damage and supports every weapon pairing wit
     fight.state.hp = 1;
     fight.cast(p, "burst", aim(p));
     run(fight, [p, q], 9);
-    fight.cast(q, first === "magic" ? "burst" : "bolt", aim(q));
+    if (first === "sword") {
+      fight.cast(p, "bolt", aim(p));
+      run(fight, [p, q], 14);
+      fight.cast(p, "bolt", aim(p));
+      fight.tick([p, q]);
+    }
+    fight.cast(q, weapons[first].melee ? "bolt" : "burst", aim(q));
     run(fight, [p, q], 9);
     assert.equal(fight.state.practice.passed, true, `${first}/${second}`);
     assert.equal(fight.state.hp, 1);

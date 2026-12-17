@@ -29,17 +29,26 @@ export const cloaks = {
   Blossom: { dark: "#893875", light: "#f69ce3" }
 };
 export type Cloak = keyof typeof cloaks;
+export const origins = ["Animal Folk", "Human", "Elf", "Dwarf"] as const;
+export const animalSpecies = ["Fox", "Cat", "Rabbit", "Bear"] as const;
+export type Origin = typeof origins[number];
+export type Species = typeof animalSpecies[number];
+export type Appearance = Exclude<Origin, "Animal Folk"> | Species;
+export const isOrigin = (value: unknown): value is Origin => origins.some(origin => origin === value);
+export const isSpecies = (value: unknown): value is Species => animalSpecies.some(species => species === value);
+export const appearanceFor = (origin: Origin, species: Species): Appearance => origin === "Animal Folk" ? species : origin;
 export const isCloak = (value: unknown): value is Cloak => typeof value === "string" && Object.hasOwn(cloaks, value);
 export const starterCloak = (name: Hero): Cloak => name === "Briar" ? "Violet" : "Forest";
 export type Region = "town" | "forest";
 export type Position = Point & { map: Region };
 export type Actor = Position & { name: Hero; dx: number; dy: number };
-export type Damage = Point & { amount: number; source: Hero; incoming: boolean; critical: boolean };
+export type SkillImpact = { kind: "pierce" | "bash"; dx: number; dy: number } | { kind: "verdant"; healed: number };
+export type Damage = Point & { amount: number; source: Hero; incoming: boolean; critical: boolean; effect?: SkillImpact };
 export type CombatCue = Point & { name: Hero; text: string; kind: "defence" | "teamwork" | "stagger" };
 export type Update =
   | { type: "account" }
   | { type: "full"; registered: boolean }
-  | { type: "roster"; characters: { name: LocalHero; level: number; weapon: Weapon; inUse: boolean }[] }
+  | { type: "roster"; characters: { name: LocalHero; level: number; weapon: Weapon; appearance: Appearance; inUse: boolean }[] }
   | { type: "welcome"; name: Hero; resume?: string }
   | { type: "state"; players: Fighter[]; encounter: EncounterState; online: number }
   | { type: "victory"; scores: Score[]; ticks: number; difficulty: Difficulty; rewards: string }
@@ -70,6 +79,8 @@ export const clearing = { entrance: -292, north: -640, width: 250 };
 export const inClearing = (p: Position) => p.map === "forest" && p.y <= clearing.entrance;
 export const checkpoint = (name: Hero): Position => ({ map: "forest", x: name === "Ember" ? -6 : 12, y: -246 });
 export const distance = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y);
+export const dungeonExit = { x: 0, y: clearing.entrance };
+export const atDungeonExit = (p: Position) => inClearing(p) && distance(p, dungeonExit) <= 46;
 export const starterWeapon = (hero: Hero): Weapon => hero === "Briar" ? "daggers" : "magic";
 export const waveRadius = (remaining: number) => (shockwave.travelTicks - remaining) * shockwave.speed;
 export function safeLane(center: Point, p: Point, diagonal = false) {

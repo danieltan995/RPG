@@ -1,13 +1,13 @@
 import { randomBytes, scrypt, timingSafeEqual } from "node:crypto";
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { heroes, isCloak, playerLimit, starterCloak, starterWeapon, type Cloak, type LocalHero, type Weapon } from "./world.ts";
+import { heroes, isCloak, isOrigin, isSpecies, isWeapon, playerLimit, starterCloak, starterWeapon, type Cloak, type LocalHero, type Origin, type Species, type Weapon } from "./world.ts";
 
-type Character = { name: string; cloak: Cloak; weapon: Weapon };
-type Account = { username: string; salt: string; hash: string; cloak: Cloak; weapon: Weapon };
+type Style = { cloak: Cloak; weapon: Weapon; origin: Origin; species: Species };
+type Character = Style & { name: string };
+type Account = Style & { username: string; salt: string; hash: string };
 const invalidLogin = { error: "Incorrect nickname or password." };
 const nicknamePattern = /^[\p{L}\p{N}_-][\p{L}\p{M}\p{N}_ -]{2,23}$/u;
-const isWeapon = (value: unknown): value is Weapon => value === "magic" || value === "daggers";
 
 function derive(password: string, salt: string) {
   return new Promise<Buffer>((resolve, reject) => {
@@ -24,6 +24,10 @@ export function openAccounts(folder: string) {
   const legacy: Partial<Record<LocalHero, string>> = {};
   for (const id of Object.keys(data)) {
     const account: Account = data[id];
+    if (account && typeof account === "object") {
+      if (account.origin === undefined) account.origin = "Animal Folk";
+      if (account.species === undefined) account.species = "Fox";
+    }
     const original = heroes.find(hero => hero === id);
     if (original && account) {
       account.cloak ??= starterCloak(original);
@@ -33,7 +37,8 @@ export function openAccounts(folder: string) {
     if (typeof account?.username !== "string" || !nicknamePattern.test(account.username)
         || typeof account.salt !== "string" || !/^[a-f0-9]{32}$/.test(account.salt)
         || typeof account.hash !== "string" || !/^[a-f0-9]{64}$/.test(account.hash)
-        || !isCloak(account.cloak) || !isWeapon(account.weapon) || accounts.has(account.username.toLowerCase())) {
+        || !isCloak(account.cloak) || !isWeapon(account.weapon) || !isOrigin(account.origin)
+        || !isSpecies(account.species) || accounts.has(account.username.toLowerCase())) {
       throw new Error(`Invalid or duplicate account: ${id}.`);
     }
     accounts.set(account.username.toLowerCase(), account);
@@ -65,7 +70,13 @@ export function openAccounts(folder: string) {
     }
     const cloak = "cloak" in message ? message.cloak : undefined;
     const weapon = "weapon" in message ? message.weapon : undefined;
-    const style = isCloak(cloak) && isWeapon(weapon) ? { cloak, weapon } : undefined;
+    const origin = "origin" in message ? message.origin : "Animal Folk";
+    const species = "species" in message ? message.species : "Fox";
+    if (register && (!isOrigin(origin) || !isSpecies(species) || (origin !== "Animal Folk" && "species" in message))) {
+      return { error: "Choose a valid origin. Only Animal Folk can select a species." };
+    }
+    const style = isCloak(cloak) && isWeapon(weapon) && isOrigin(origin) && isSpecies(species)
+      ? { cloak, weapon, origin, species } : undefined;
     if (register && !style) return { error: "Choose a cloak and starting weapon." };
     const account = accounts.get(username);
     const salt = account?.salt ?? randomBytes(16).toString("hex");
@@ -74,7 +85,7 @@ export function openAccounts(folder: string) {
       const key = await derive(password, salt);
       if (!register || !style) {
         if (!account || !timingSafeEqual(key, Buffer.from(account.hash, "hex"))) return invalidLogin;
-        return { name: account.username, cloak: account.cloak, weapon: account.weapon };
+        return { name: account.username, cloak: account.cloak, weapon: account.weapon, origin: account.origin, species: account.species };
       }
       // Another signup can finish while scrypt is running.
       if (accounts.has(username)) return { error: "That nickname is taken. Choose another." };

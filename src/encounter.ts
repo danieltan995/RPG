@@ -2,7 +2,7 @@ import {
   attackBonus, barrierRadius, canRevive, clearing, distance, dodgeTicks, guardianAttacks, guardianBody,
   guardianCore, guardianSpawn, inClearing, maxStance, meleeRange,
   counterTicks, difficultyStats, eclipseThreshold, groupHP, groupStance, impactTicks, meter, rageScaling, rageThreshold, rechargeTicks,
-  shareDamage, shareTicks, specialTicks, spiritLink, staggerTicks,
+  shareDamage, shareTicks, specialCooldown, spiritLink, staggerTicks,
   reviveTicks, safeLane, sameParty, shockwave, tickRate, walkSpeed, waveRadius, weapons,
   rootPrison, shareRadius, type CombatCue, type Damage, type Difficulty, type Hero, type Point, type PracticeLesson, type Weapon
 } from "./world.ts";
@@ -19,7 +19,7 @@ export type Score = {
 };
 type Attack = Point & { dx: number; dy: number; strong: boolean; owner: Hero; damage: number; stance: number;
   weapon: Weapon; critical: boolean; echo: boolean; siphon?: boolean; special?: boolean };
-type Bolt = Attack & { life: number };
+type Bolt = Attack & { life: number; pierced?: boolean };
 type Slash = Attack & { age: number; hand?: -1 | 1 };
 export type EncounterState = {
   arena: Arena;
@@ -182,7 +182,7 @@ export class Encounter {
 
   private heal(caster: Fighter, target: Fighter, limit: number) {
     const amount = Math.min(limit, target.stats.maxHP - target.hp);
-    if (amount <= 0 || !target.hp) return;
+    if (amount <= 0 || !target.hp) return 0;
     target.hp += amount;
     target.feedback = { text: `+${amount} HP`, ticks: tickRate };
     if (caster !== target) {
@@ -190,6 +190,7 @@ export class Encounter {
       this.score(caster.name).healing += amount;
       this.contributors.add(caster.name);
     }
+    return amount;
   }
 
   cast(p: Fighter, skill: Skill, aim: Point) {
@@ -214,8 +215,8 @@ export class Encounter {
     }
     if (skill === "sustain") {
       if (p.sustain || p.root) return;
-      if (p.weapon === "magic") {
-        const bloom = weapons.magic.sustain;
+      const bloom = weapons[p.weapon].sustain;
+      if ("radius" in bloom) {
         p.sustain = bloom.cooldown;
         p.casting = { age: 0, dx: 0, dy: -1, strong: true, bloom: true };
         this.heal(p, p, bloom.heal);
@@ -227,10 +228,19 @@ export class Encounter {
     }
     if (skill === "defend") {
       if (p.defense || p.root) return;
-      if (p.weapon === "magic") {
-        p.defense = weapons.magic.defense.cooldown;
-        p.barrier = weapons.magic.defense.duration;
+      const guard = weapons[p.weapon].defense;
+      if ("duration" in guard) {
+        p.defense = guard.cooldown;
+        p.barrier = guard.duration;
         p.casting = { age: 0, dx: 0, dy: -1, strong: true };
+        if (p.weapon === "sword") this.cue(p, "GUARD · Taunting", "teamwork");
+      } else if (p.weapon === "bow") {
+        p.defense = guard.cooldown;
+        p.casting = { dx: 0, dy: -1, strong: true, age: 0, focus: true };
+        p.empowered = Math.max(1, p.empowered);
+        p.charges = Math.min(2, p.charges + 1);
+        if (p.charges === 2) p.recharge = 0;
+        this.cue(p, "FOCUS · Next hit +50%");
       } else if (behind(p, s.guardian)) {
         p.empowered = Math.max(1, p.empowered);
         p.defense = weapons.daggers.defense.cooldown;
@@ -254,30 +264,36 @@ export class Encounter {
       if (skill === "bolt" && p.ultimate && !p.root && !p.counter) return;
       const strong = skill === "burst";
       const kit = weapons[p.weapon];
-      const siphon = weapons.daggers.sustain;
-      p[skill] = skill === "sustain" ? siphon.cooldown :
-        strong ? Math.round(specialTicks * (p.sets.Whisperwood >= 4 ? .85 : 1)) : kit.interval;
+      const drain = skill === "sustain" && "damage" in kit.sustain ? kit.sustain : null;
+      p[skill] = skill === "sustain" ? kit.sustain.cooldown :
+        strong ? specialCooldown(p.sets.Whisperwood) : kit.interval;
       if (skill === "bolt" && !p.root && p.counter && distance(p, s.guardian) <= kit.counter.range) {
         p.counter = 0;
         p.riposte = 9;
-        if (p.weapon === "magic") p.casting = { dx: x, dy: y, strong: true, age: 0 };
+        if (!kit.melee) p.casting = { dx: x, dy: y, strong: true, age: 0 };
         return;
       }
-      const damage = skill === "sustain" ? siphon.damage + attackBonus(p.weapon, p.stats.power) :
-        skillDamage(p.weapon, skill, p.stats.power, p.sets);
+      const attack = drain ?? (strong ? kit.burst : kit.bolt);
+      const damage = drain ? drain.damage + attackBonus(p.weapon, p.stats.power) :
+        skillDamage(p.weapon, strong ? "burst" : "bolt", p.stats.power, p.sets);
       const critical = this.critical(p);
       const hit = { x: p.x, y: p.y - 16, strong, owner: p.name, weapon: p.weapon, critical,
         echo: strong && p.weapon === "magic" && p.sets.Whisperwood >= 6,
         damage: Math.round(damage * (critical ? 1.5 : 1) * (p.link ? spiritLink.multiplier : 1)),
-        stance: (skill === "sustain" ? siphon : kit[skill]).stance + attackBonus(p.weapon, p.stats.stance) };
-      if (p.weapon === "daggers") {
+        siphon: !!drain, stance: attack.stance + attackBonus(p.weapon, p.stats.stance) };
+      if (kit.melee) {
         for (let i = 0; i < (strong ? kit.hits : 1); i++) {
-          s.slashes.push({ ...hit, dx: x, dy: y, age: -i * 4, siphon: skill === "sustain" });
+          s.slashes.push({ ...hit, dx: x, dy: y, age: -i * 4 });
         }
       } else {
-        if (strong || !p.casting?.strong) p.casting = { dx: x, dy: y, strong, age: 0 };
+        if (strong || drain || (!p.casting?.strong && !p.casting?.drain)) {
+          p.casting = { dx: x, dy: y, strong, age: 0, drain: !!drain };
+        }
         if (p.root) this.cutRoot(p, hit);
-        else s.bolts.push({ ...hit, dx: x * 11, dy: y * 11, life: tickRate });
+        else {
+          const speed = p.weapon === "bow" ? 13 : 11;
+          s.bolts.push({ ...hit, dx: x * speed, dy: y * speed, life: tickRate });
+        }
       }
     }
   }
@@ -293,11 +309,11 @@ export class Encounter {
     const partner = this.active.find(a => a !== p && a.hp && !a.disconnected && sameParty(a, p) &&
       (attack.strong ? a.mark : a.exposed >= 3));
     if (!partner) return;
-    const magic = attack.weapon === "magic";
-    const label = attack.strong ? magic ? "Twin Nova" : "Arcane Detonation" : magic ? "Shatter" : "Cross Cut";
+    const ranged = !weapons[attack.weapon].melee;
+    const label = attack.strong ? ranged ? "Twin Nova" : "Arcane Detonation" : ranged ? "Shatter" : "Cross Cut";
     if (attack.strong) partner.mark = 0;
     else partner.exposed = partner.exposeTime = 0;
-    if (attack.strong || !magic) attack.damage += attack.strong ? 12 : 6;
+    if (attack.strong || !ranged) attack.damage += attack.strong ? 12 : 6;
     else attack.stance += 12;
     p.comboDelay = 4 * tickRate;
     this.score(p.name).combos++;
@@ -315,8 +331,8 @@ export class Encounter {
     const p = this.active.find(a => a.name === attack.owner);
     if (p?.hp && p.leader && !attack.special) {
       if (!attack.siphon) this.synergy(p, attack);
-      if (attack.weapon === "magic" && attack.strong) p.mark = 5 * tickRate;
-      if (attack.weapon === "daggers") {
+      if (!weapons[attack.weapon].melee && attack.strong) p.mark = 5 * tickRate;
+      if (weapons[attack.weapon].melee) {
         p.exposed = Math.min(3, p.exposed + 1);
         p.exposeTime = 5 * tickRate;
       }
@@ -324,13 +340,20 @@ export class Encounter {
     s.hit = 5;
     this.contributors.add(attack.owner);
     const damage = Math.min(s.hp - (s.practice ? 1 : 0), Math.round(attack.damage * (1 + s.vulnerability / 100)) * (s.phase === "stagger" ? 2 : 1));
-    this.hits.push({ ...guardianCore(s.guardian), source: attack.owner, amount: damage,
-      critical: s.phase === "stagger" || attack.critical, incoming: false });
+    const hit: Damage = { ...guardianCore(s.guardian), source: attack.owner, amount: damage,
+      critical: s.phase === "stagger" || attack.critical, incoming: false };
+    if (attack.strong && (attack.weapon === "bow" || attack.weapon === "sword")) {
+      hit.effect = { kind: attack.weapon === "bow" ? "pierce" : "bash", dx: attack.dx, dy: attack.dy };
+    }
+    this.hits.push(hit);
     this.score(attack.owner).damage += damage;
     if (p && !attack.special) gain(p, damage / (s.groupSize > 1 ? meter.groupDamagePerPoint : meter.soloDamagePerPoint));
     this.recent.push({ owner: attack.owner, damage, expires: this.clock + 5 * tickRate });
     s.hp -= damage;
-    if (p && attack.siphon && damage > 0) this.heal(p, p, weapons.daggers.sustain.heal);
+    if (p && attack.siphon && damage > 0) {
+      const healed = this.heal(p, p, weapons[attack.weapon].sustain.heal);
+      if (attack.weapon === "bow") hit.effect = { kind: "verdant", healed };
+    }
     if (attack.echo && s.hp) {
       const amount = Math.min(s.hp - (s.practice ? 1 : 0), Math.ceil(damage / 2));
       s.explosion = 12;
@@ -430,10 +453,13 @@ export class Encounter {
       b.y += b.dy;
       b.life--;
       const prisoner = inside.find(p => p.root && Math.hypot(b.x - p.x, b.y - p.y + 14) <= 18);
-      if (prisoner) {
-        b.life = 0;
+      if (prisoner && !b.pierced) {
         this.cutRoot(prisoner, b);
-        continue;
+        if (b.weapon === "bow" && b.strong) b.pierced = true;
+        else {
+          b.life = 0;
+          continue;
+        }
       }
       if (distance(b, core) > 31) continue;
       b.life = 0;
@@ -527,7 +553,7 @@ export class Encounter {
     const s = this.state, boss = s.guardian;
     const damage = new Map<Hero, number>();
     for (const hit of this.recent) damage.set(hit.owner, (damage.get(hit.owner) ?? 0) + hit.damage);
-    const target = inside.reduce((a, b) => {
+    const target = inside.find(p => p.weapon === "sword" && p.barrier && !p.disconnected) ?? inside.reduce((a, b) => {
       const difference = (damage.get(a.name) ?? 0) - (damage.get(b.name) ?? 0);
       if (difference) return difference > 0 ? a : b;
       return distance(a, boss) <= distance(b, boss) ? a : b;
@@ -610,7 +636,7 @@ export class Encounter {
   private simulate(players: Fighter[]) {
     let changed = false;
     const s = this.state;
-    for (const p of players) if (advance(p, s.guardian, inClearing(p) && s.phase !== "rest" && s.hp > 0)) changed = true;
+    for (const p of players) if (advance(p, s.guardian, inClearing(p))) changed = true;
     const bodies = players.filter(inClearing);
     let inside = bodies.filter(p => p.hp > 0);
     this.active = inside;

@@ -1,4 +1,4 @@
-import { attackBonus, heroes, isCloak, starterCloak, starterWeapon, weapons, type Cloak, type Difficulty, type Hero, type LocalHero, type Weapon } from "./world.ts";
+import { attackBonus, heroes, isCloak, isOrigin, isSpecies, isWeapon, starterCloak, starterWeapon, weapons, type Origin, type Species, type Cloak, type Difficulty, type Hero, type LocalHero, type Weapon } from "./world.ts";
 import { xpPerWin, levelCap, nextLevel, levelHP, salvageValue, rankLimit, payout, rewardMultiplier, rarityThresholds } from "./balance/progression.ts";
 export { xpPerWin, levelCap, nextLevel, levelHP, salvageValue, rankLimit };
 
@@ -17,7 +17,7 @@ export type Item = {
 };
 export type Profile = {
   gold: number; essence: number; halo: boolean; crown: boolean;
-  level: number; xp: number; cloak: Cloak; weapon: Weapon; bag: Item[]; equipped: Partial<Record<Slot, string>>;
+  level: number; xp: number; origin: Origin; species: Species; cloak: Cloak; weapon: Weapon; bag: Item[]; equipped: Partial<Record<Slot, string>>;
 };
 export type Roll = { item: Item; eligible: Hero[]; votes: Partial<Record<Hero, Choice>>; expires: number };
 export type RollResult = {
@@ -28,8 +28,9 @@ export type RollResult = {
 export type Progress = { profiles: Record<Hero, Profile>; roll: Roll | null; pending?: Roll[] };
 export type LegacyNames = Partial<Record<LocalHero, string>>;
 
-export function newProfile(hero: Hero, cloak = starterCloak(hero), weapon = starterWeapon(hero)): Profile {
-  return { level: 1, xp: 0, cloak, weapon, bag: [], equipped: {}, gold: 0, essence: 0, halo: false, crown: false };
+export function newProfile(hero: Hero, cloak = starterCloak(hero), weapon = starterWeapon(hero),
+    origin: Origin = "Animal Folk", species: Species = "Fox"): Profile {
+  return { level: 1, xp: 0, origin, species, cloak, weapon, bag: [], equipped: {}, gold: 0, essence: 0, halo: false, crown: false };
 }
 
 export function setCounts(profile: Profile): SetCounts {
@@ -192,7 +193,7 @@ function validProfile(p: Profile) {
     && [p.gold, p.essence].every(v => v === undefined || (Number.isSafeInteger(v) && v >= 0))
     && (p.halo === undefined || typeof p.halo === "boolean")
     && (p.crown === undefined || typeof p.crown === "boolean")
-    && isCloak(p.cloak) && (p.weapon === "magic" || p.weapon === "daggers")
+    && isCloak(p.cloak) && isWeapon(p.weapon) && isOrigin(p.origin) && isSpecies(p.species)
     && Number.isInteger(p.xp) && p.xp >= 0 && p.xp < nextLevel(p.level)
     && Array.isArray(p.bag) && p.equipped && p.bag.every(validItem)
     && Object.entries(p.equipped).every(([slot, id]) => p.bag.some(i => i.slot === slot && i.id === id));
@@ -221,6 +222,16 @@ export function readProgress(text: string, legacy?: LegacyNames): Progress {
       p.roll.eligible = Object.keys(p.profiles);
       p.roll.votes = Object.fromEntries(heroes.flatMap(hero => names[hero] && votes[hero] ? [[names[hero], votes[hero]]] : []));
     }
+  }
+  for (const profile of Object.values(p.profiles)) {
+    if (!profile || typeof profile !== "object") throw new Error("Invalid Evervale profile");
+    if (profile.origin === undefined) profile.origin = "Animal Folk";
+    if ("appearance" in profile) {
+      if (!isSpecies(profile.appearance)) throw new Error("Invalid saved animal appearance");
+      profile.species = profile.appearance;
+      delete profile.appearance;
+    }
+    if (profile.species === undefined) profile.species = "Fox";
   }
   if (!Object.values(p.profiles).every(validProfile) || p.roll === undefined ||
     (p.pending !== undefined && (!Array.isArray(p.pending) || (p.pending.length && !p.roll))) ||
